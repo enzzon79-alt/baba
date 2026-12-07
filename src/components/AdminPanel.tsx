@@ -22,13 +22,17 @@ import {
   FileText,
   Send,
   X,
-  AlertCircle
+  AlertCircle,
+  MessageSquare,
+  Tag
 } from 'lucide-react';
 import {
   User,
   Product,
   OrderStatus,
-  AssistantConversation
+  AssistantConversation,
+  ResaleListing,
+  Negotiation
 } from '../types';
 import {
   getUsers,
@@ -60,6 +64,10 @@ import {
   getNegotiations,
   approveNegotiationProposalAsync,
   rejectNegotiationProposalAsync,
+  createNegotiation,
+  respondBuyerNegotiation,
+  sendNegotiationMessage,
+  purchaseResaleListing,
   getProducts,
   updateProduct,
   createProduct,
@@ -144,11 +152,28 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
   const [withdrawalFilter, setWithdrawalFilter] = useState<'pendente' | 'processado' | 'rejeitado' | 'todos'>('pendente');
   const [userFilter, setUserFilter] = useState<'todos' | 'em_processamento' | 'ativo' | 'suspenso' | 'rejeitado'>('todos');
   const [userSearch, setUserSearch] = useState('');
-  const [opsSubTab, setOpsSubTab] = useState<'pedidos' | 'revendas' | 'negociacoes'>('pedidos');
+  const [opsSubTab, setOpsSubTab] = useState<'pedidos' | 'revendas' | 'negociacoes'>('revendas');
+  const [listingFilter, setListingFilter] = useState<'todos' | 'ativo' | 'pendente' | 'vendido'>('todos');
+  const [listingSearch, setListingSearch] = useState('');
+  const [negFilter, setNegFilter] = useState<'todas' | 'minhas' | 'aguardando_adm' | 'em_curso'>('todas');
   const [settingsSubTab, setSettingsSubTab] = useState<'catalogo' | 'suporte'>('suporte');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogLimit, setCatalogLimit] = useState(30);
   const [seedingCatalog, setSeedingCatalog] = useState(false);
+
+  // Resale negotiation & purchase modals
+  const [proposeListing, setProposeListing] = useState<ResaleListing | null>(null);
+  const [proposePrice, setProposePrice] = useState('');
+  const [proposeMessage, setProposeMessage] = useState('');
+  const [buyListingConfirm, setBuyListingConfirm] = useState<{
+    listing: ResaleListing;
+    price: number;
+    negotiationId?: string;
+  } | null>(null);
+  const [activeNegId, setActiveNegId] = useState<string | null>(null);
+  const [negChatInput, setNegChatInput] = useState('');
+  const [negCounterOpen, setNegCounterOpen] = useState(false);
+  const [negCounterValue, setNegCounterValue] = useState('');
 
   // Modals & action dialogs
   const [biModalUser, setBiModalUser] = useState<User | null>(null);
@@ -314,13 +339,79 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
   const pendingWithdrawals = useMemo(() => withdrawals.filter(w => w.status === 'pendente'), [withdrawals]);
   const pendingOrders = useMemo(() => orders.filter(o => o.status === 'aguardando_aprovacao'), [orders]);
   const pendingListings = useMemo(() => listings.filter(l => l.status === 'pendente'), [listings]);
+  const activeListings = useMemo(() => listings.filter(l => l.status === 'ativo'), [listings]);
+  const soldListings = useMemo(() => listings.filter(l => l.status === 'vendido'), [listings]);
   const pendingNegs = useMemo(() => negotiations.filter(n => n.status === 'aguardando_adm'), [negotiations]);
+  const myAdminNegs = useMemo(
+    () => negotiations.filter(n => n.buyerId === currentUser.id),
+    [negotiations, currentUser.id]
+  );
+  const openNegs = useMemo(
+    () =>
+      negotiations.filter(n =>
+        ['pendente', 'contraproposta', 'aceite', 'aguardando_adm'].includes(n.status)
+      ),
+    [negotiations]
+  );
+  const adminWallet = useMemo(() => getWallet(currentUser.id), [tick, currentUser.id]);
   const escalatedConvs = useMemo(
     () => conversations.filter(c => c.status === 'aguardando_adm' || c.unreadByAdmin),
     [conversations]
   );
 
   const pendingOpsCount = pendingOrders.length + pendingListings.length + pendingNegs.length;
+
+  const filteredListings = useMemo(() => {
+    const q = listingSearch.trim().toLowerCase();
+    const list = listings.filter(l => {
+      if (listingFilter !== 'todos' && l.status !== listingFilter) return false;
+      if (q) {
+        return (
+          l.productName.toLowerCase().includes(q) ||
+          l.sellerName.toLowerCase().includes(q) ||
+          (l.customDescription || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+    const priority: Record<string, number> = {
+      pendente: 0,
+      ativo: 1,
+      pausado: 2,
+      vendido: 3,
+      rejeitado: 4
+    };
+    return [...list].sort((a, b) => {
+      const pa = priority[a.status] ?? 5;
+      const pb = priority[b.status] ?? 5;
+      if (pa !== pb) return pa - pb;
+      return (
+        new Date(toIsoTimestamp(b.createdAt) || 0).getTime() -
+        new Date(toIsoTimestamp(a.createdAt) || 0).getTime()
+      );
+    });
+  }, [listings, listingFilter, listingSearch]);
+
+  const filteredNegotiations = useMemo(() => {
+    const list = negotiations.filter(n => {
+      if (negFilter === 'minhas') return n.buyerId === currentUser.id;
+      if (negFilter === 'aguardando_adm') return n.status === 'aguardando_adm';
+      if (negFilter === 'em_curso') {
+        return ['pendente', 'contraproposta', 'aceite', 'aguardando_adm'].includes(n.status);
+      }
+      return true;
+    });
+    return [...list].sort(
+      (a, b) =>
+        new Date(toIsoTimestamp(b.updatedAt || b.createdAt) || 0).getTime() -
+        new Date(toIsoTimestamp(a.updatedAt || a.createdAt) || 0).getTime()
+    );
+  }, [negotiations, negFilter, currentUser.id]);
+
+  const activeNeg: Negotiation | null = useMemo(
+    () => negotiations.find(n => n.id === activeNegId) || null,
+    [negotiations, activeNegId]
+  );
 
   const filteredCatalogProducts = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
@@ -713,27 +804,52 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
             </div>
           </button>
 
-          {/* Card 5: OPERAÇÕES & CONTAS ATIVAS (Full width) */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('operacoes')}
-            className="col-span-2 text-left rounded-2xl bg-[#101830] hover:bg-[#141E3B] border border-slate-700/60 hover:border-purple-400/60 p-4 sm:p-5 transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-          >
-            <div>
+          {/* Card 5: OPERAÇÕES, REVENDAS P2P & NEGOCIAÇÕES (Full width) */}
+          <div className="col-span-2 rounded-2xl bg-[#101830] border border-slate-700/60 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              onClick={() => {
+                setActiveTab('operacoes');
+                setOpsSubTab('revendas');
+              }}
+              className="cursor-pointer flex-1"
+            >
               <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-purple-400">
-                Compras, Revendas &amp; Ativos
+                Compras, Revendas P2P &amp; Negociações
               </div>
               <div className="text-2xl sm:text-3xl font-black text-white tabular-nums mt-1.5 leading-none">
-                {pendingOpsCount}
+                {activeListings.length}{' '}
+                <span className="text-xs sm:text-sm font-bold text-amber-300">
+                  {activeListings.length === 1 ? 'produto à venda' : 'produtos à venda'}
+                </span>
               </div>
               <div className="text-[11px] sm:text-xs text-slate-400 mt-2">
-                Ativos verificados: {activeUsers.length} · Pedidos: {orders.length} · Revendas P2P: {listings.length} · Negociações: {negotiations.length}
+                Pedidos: {orders.length} · Revendas P2P: {listings.length} · Negociações: {negotiations.length}
+                {pendingOpsCount > 0 ? ` · ${pendingOpsCount} pendentes` : ''}
               </div>
             </div>
-            <div className="text-[11px] font-bold text-purple-300 bg-purple-950/60 border border-purple-500/35 px-3 py-1.5 rounded-xl self-start sm:self-center shrink-0">
-              Gerir Operações →
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('operacoes');
+                  setOpsSubTab('revendas');
+                }}
+                className="text-[11px] font-black text-amber-950 bg-amber-400 hover:bg-amber-300 px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+              >
+                Ver &amp; Negociar Revendas ({activeListings.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('operacoes');
+                  setOpsSubTab('negociacoes');
+                }}
+                className="text-[11px] font-bold text-purple-200 bg-purple-950/70 hover:bg-purple-900/80 border border-purple-500/40 px-3 py-2 rounded-xl transition-colors cursor-pointer"
+              >
+                Negociações ({negotiations.length})
+              </button>
             </div>
-          </button>
+          </div>
         </div>
       </div>
 
@@ -1629,31 +1745,20 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                   <span>Compras, Revendas P2P &amp; Negociações</span>
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Gere todas as aprovações de pedidos de compra, anúncios de revenda e propostas.
+                  Visualiza, compra e negoceia os produtos que os utilizadores estão a revender, e gere pedidos P2P.
                 </p>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setOpsSubTab('pedidos')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                    opsSubTab === 'pedidos'
-                      ? 'bg-[#2563EB] text-white'
-                      : 'bg-slate-800 text-slate-300'
-                  }`}
-                >
-                  Pedidos ({orders.length})
-                </button>
                 <button
                   type="button"
                   onClick={() => setOpsSubTab('revendas')}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
                     opsSubTab === 'revendas'
                       ? 'bg-[#2563EB] text-white'
-                      : 'bg-slate-800 text-slate-300'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                   }`}
                 >
-                  Anúncios P2P ({listings.length})
+                  Revendas dos Usuários ({listings.length})
                 </button>
                 <button
                   type="button"
@@ -1661,13 +1766,56 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
                     opsSubTab === 'negociacoes'
                       ? 'bg-[#2563EB] text-white'
-                      : 'bg-slate-800 text-slate-300'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                   }`}
                 >
                   Negociações ({negotiations.length})
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setOpsSubTab('pedidos')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                    opsSubTab === 'pedidos'
+                      ? 'bg-[#2563EB] text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Pedidos ({orders.length})
+                </button>
               </div>
             </div>
+
+            {/* Barra Carteira do Administrador para compras/negociações P2P */}
+            {(opsSubTab === 'revendas' || opsSubTab === 'negociacoes') && (
+              <div className="p-3.5 rounded-2xl bg-[#112456]/75 border border-blue-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#2563EB] flex items-center justify-center shrink-0">
+                    <Wallet className="w-4 h-4 text-white" />
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-black uppercase tracking-wider text-[#38BDF8]">
+                      Carteira do Administrador
+                    </div>
+                    <div className="text-sm font-black text-white tabular-nums">
+                      Saldo Disponível: {formatKz(adminWallet.availableBalance)}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBalanceModalUser(currentUser);
+                    setBalanceType('add');
+                    setBalanceAmount('100000');
+                    setBalanceReason('Carregamento Carteira ADM');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-[#38BDF8]/40 text-xs font-bold text-[#38BDF8] flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Carregar / Ajustar Saldo ADM</span>
+                </button>
+              </div>
+            )}
 
             {opsSubTab === 'pedidos' && (
               <div className="space-y-3">
@@ -1772,167 +1920,449 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
             )}
 
             {opsSubTab === 'revendas' && (
-              <div className="space-y-3">
-                {listings.length === 0 ? (
+              <div className="space-y-4">
+                {/* Pesquisa e Filtros de Revendas */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {(
+                      [
+                        { id: 'todos', label: `Todos (${listings.length})` },
+                        { id: 'ativo', label: `À Venda (${activeListings.length})` },
+                        { id: 'pendente', label: `Pendentes (${pendingListings.length})` },
+                        { id: 'vendido', label: `Vendidos (${soldListings.length})` }
+                      ] as const
+                    ).map(f => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setListingFilter(f.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                          listingFilter === f.id
+                            ? 'bg-[#2563EB] text-white'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative w-full md:w-64">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={listingSearch}
+                      onChange={e => setListingSearch(e.target.value)}
+                      placeholder="Procurar produto ou vendedor..."
+                      className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#101830] border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#38BDF8]"
+                    />
+                  </div>
+                </div>
+
+                {filteredListings.length === 0 ? (
                   <div className="p-8 rounded-2xl bg-[#101830] border border-slate-800 text-center text-xs text-slate-400">
-                    Nenhum anúncio de revenda encontrado.
+                    Nenhum produto em revenda encontrado neste filtro.
                   </div>
                 ) : (
-                  listings.map(lst => (
-                    <div
-                      key={lst.id}
-                      className="p-4 rounded-2xl bg-[#101830] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <img
-                          src={lst.imageUrl}
-                          alt={lst.productName}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-700"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-black text-white truncate">
-                              {lst.productName}
-                            </span>
-                            <span className="text-[10px] font-black px-2 py-0.5 rounded uppercase bg-slate-800 text-[#38BDF8]">
-                              {lst.status}
-                            </span>
+                  <div className="space-y-3">
+                    {filteredListings.map(lst => {
+                      const isMine = lst.sellerId === currentUser.id;
+                      const existingAdminNeg = negotiations.find(
+                        n =>
+                          n.listingId === lst.id &&
+                          n.buyerId === currentUser.id &&
+                          !['recusada', 'cancelada', 'concluida'].includes(n.status)
+                      );
+                      return (
+                        <div
+                          key={lst.id}
+                          className="p-4 rounded-2xl bg-[#101830] border border-slate-800 hover:border-slate-700 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors"
+                        >
+                          <div className="flex items-start gap-3.5 min-w-0">
+                            <img
+                              src={lst.imageUrl}
+                              alt={lst.productName}
+                              loading="lazy"
+                              decoding="async"
+                              onError={ev => {
+                                ev.currentTarget.onerror = null;
+                                ev.currentTarget.src =
+                                  'https://images.unsplash.com/photo-1526738549149-8e07eca6c147?w=800&auto=format&fit=crop&q=80';
+                              }}
+                              className="w-16 h-16 rounded-xl object-cover shrink-0 border border-slate-700 bg-slate-900"
+                            />
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-black text-white truncate">
+                                  {lst.productName}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-black px-2 py-0.5 rounded uppercase ${
+                                    lst.status === 'ativo'
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : lst.status === 'pendente'
+                                      ? 'bg-amber-500/20 text-amber-300'
+                                      : lst.status === 'vendido'
+                                      ? 'bg-purple-500/20 text-purple-300'
+                                      : 'bg-slate-800 text-slate-300'
+                                  }`}
+                                >
+                                  {lst.status === 'ativo' ? 'À Venda' : lst.status}
+                                </span>
+                                {lst.selectedColor && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                                    Cor: {lst.selectedColor}
+                                  </span>
+                                )}
+                                {lst.status === 'ativo' && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-500/15 text-[#38BDF8]">
+                                    {lst.allowNegotiation ? 'Aceita Negociação' : 'Preço Fixo'}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span>
+                                  Vendedor: <strong className="text-white">{lst.sellerName}</strong>
+                                </span>
+                                <span className="text-slate-600">·</span>
+                                <span>
+                                  Original:{' '}
+                                  <span className="text-slate-400 line-through tabular-nums">
+                                    {formatKz(lst.originalPrice)}
+                                  </span>
+                                </span>
+                                <span className="text-slate-600">·</span>
+                                <span className="text-amber-400 font-black tabular-nums">
+                                  Revenda: {formatKz(lst.listingPrice)}
+                                </span>
+                              </div>
+                              {lst.customDescription && (
+                                <p className="text-[11px] text-slate-400 line-clamp-2">
+                                  {lst.customDescription}
+                                </p>
+                              )}
+                              {existingAdminNeg && (
+                                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 rounded-lg mt-1">
+                                  <MessageSquare className="w-3 h-3" />
+                                  <span>
+                                    Negociação em curso: {formatKz(existingAdminNeg.currentProposedPrice)} (
+                                    {existingAdminNeg.status})
+                                  </span>
+                                </div>
+                              )}
+                            </div>
                           </div>
-                          <div className="text-xs text-slate-400">
-                            Vendedor: {lst.sellerName} · Preço: {formatKz(lst.listingPrice)}
-                          </div>
-                        </div>
-                      </div>
-                      {lst.status === 'pendente' && (
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={busyActionId === lst.id}
-                            onClick={async () => {
-                              setBusyActionId(lst.id);
-                              try {
-                                await approveResaleListingAsync(lst.id);
-                                notify('Anúncio aprovado no Mercado P2P!');
-                                refresh();
-                              } catch (err: any) {
-                                notify(err?.message || 'Erro ao aprovar anúncio.', 'error');
-                              } finally {
-                                setBusyActionId(null);
-                              }
-                            }}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-black text-white cursor-pointer"
-                          >
-                            {busyActionId === lst.id ? 'A aprovar...' : 'Aprovar'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyActionId === lst.id}
-                            onClick={() =>
-                              openRejectPrompt(
-                                `Recusar anúncio "${lst.productName}"`,
-                                'Motivo da recusa...',
-                                async reason => {
-                                  setBusyActionId(lst.id);
-                                  try {
-                                    await rejectResaleListingAsync(lst.id, reason);
-                                    notify('Anúncio recusado.');
-                                    refresh();
-                                  } catch (err: any) {
-                                    notify(err?.message || 'Erro ao recusar anúncio.', 'error');
-                                  } finally {
-                                    setBusyActionId(null);
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {lst.status === 'pendente' && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyActionId === lst.id}
+                                  onClick={async () => {
+                                    setBusyActionId(lst.id);
+                                    try {
+                                      await approveResaleListingAsync(lst.id);
+                                      notify('Anúncio aprovado no Mercado P2P!');
+                                      refresh();
+                                    } catch (err: any) {
+                                      notify(err?.message || 'Erro ao aprovar anúncio.', 'error');
+                                    } finally {
+                                      setBusyActionId(null);
+                                    }
+                                  }}
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-black text-white cursor-pointer"
+                                >
+                                  {busyActionId === lst.id ? 'A aprovar...' : 'Aprovar'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyActionId === lst.id}
+                                  onClick={() =>
+                                    openRejectPrompt(
+                                      `Recusar anúncio "${lst.productName}"`,
+                                      'Motivo da recusa...',
+                                      async reason => {
+                                        setBusyActionId(lst.id);
+                                        try {
+                                          await rejectResaleListingAsync(lst.id, reason);
+                                          notify('Anúncio recusado.');
+                                          refresh();
+                                        } catch (err: any) {
+                                          notify(err?.message || 'Erro ao recusar anúncio.', 'error');
+                                        } finally {
+                                          setBusyActionId(null);
+                                        }
+                                      }
+                                    )
                                   }
-                                }
-                              )
-                            }
-                            className="px-3.5 py-2 rounded-xl bg-red-600/80 hover:bg-red-600 disabled:opacity-50 text-xs font-bold text-white cursor-pointer"
-                          >
-                            Recusar
-                          </button>
+                                  className="px-3.5 py-2 rounded-xl bg-red-600/80 hover:bg-red-600 disabled:opacity-50 text-xs font-bold text-white cursor-pointer"
+                                >
+                                  Recusar
+                                </button>
+                              </>
+                            )}
+
+                            {lst.status === 'ativo' && !isMine && (
+                              <>
+                                {existingAdminNeg ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveNegId(existingAdminNeg.id);
+                                      setNegCounterOpen(false);
+                                      setNegCounterValue(String(existingAdminNeg.currentProposedPrice));
+                                      setNegChatInput('');
+                                    }}
+                                    className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    <span>Abrir Negociação</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setProposeListing(lst);
+                                      setProposePrice(String(Math.round(lst.listingPrice * 0.9)));
+                                      setProposeMessage(
+                                        `Olá ${lst.sellerName}, tenho interesse em adquirir "${lst.productName}" pelo valor proposto.`
+                                      );
+                                    }}
+                                    className="px-3.5 py-2 rounded-xl bg-[#112456] hover:bg-[#193375] border border-[#38BDF8]/50 text-[#38BDF8] text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <Tag className="w-3.5 h-3.5" />
+                                    <span>Propor Preço / Negociar</span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBuyListingConfirm({
+                                      listing: lst,
+                                      price: lst.listingPrice
+                                    })
+                                  }
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-md shadow-emerald-600/20"
+                                >
+                                  <ShoppingBag className="w-3.5 h-3.5" />
+                                  <span>Comprar ({formatKz(lst.listingPrice)})</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  ))
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}
 
             {opsSubTab === 'negociacoes' && (
-              <div className="space-y-3">
-                {negotiations.length === 0 ? (
+              <div className="space-y-4">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(
+                    [
+                      { id: 'todas', label: `Todas (${negotiations.length})` },
+                      { id: 'minhas', label: `Minhas Negociações (${myAdminNegs.length})` },
+                      { id: 'em_curso', label: `Em Curso (${openNegs.length})` },
+                      { id: 'aguardando_adm', label: `Aguardando Adm (${pendingNegs.length})` }
+                    ] as const
+                  ).map(f => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setNegFilter(f.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                        negFilter === f.id
+                          ? 'bg-[#2563EB] text-white'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                {filteredNegotiations.length === 0 ? (
                   <div className="p-8 rounded-2xl bg-[#101830] border border-slate-800 text-center text-xs text-slate-400">
-                    Nenhuma negociação registada.
+                    Nenhuma negociação registada neste filtro.
                   </div>
                 ) : (
-                  negotiations.map(neg => (
-                    <div
-                      key={neg.id}
-                      className="p-4 rounded-2xl bg-[#101830] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-black text-white">{neg.productName}</span>
-                          <span className="text-[10px] font-black px-2 py-0.5 rounded uppercase bg-slate-800 text-amber-300">
-                            {neg.status}
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-400">
-                          Comprador: {neg.buyerName} · Vendedor: {neg.sellerName} · Proposta:{' '}
-                          <strong className="text-white">{formatKz(neg.currentProposedPrice)}</strong>
-                        </div>
-                      </div>
-                      {neg.status === 'aguardando_adm' && (
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={busyActionId === neg.id}
-                            onClick={async () => {
-                              setBusyActionId(neg.id);
-                              try {
-                                await approveNegotiationProposalAsync(neg.id);
-                                notify('Proposta aprovada!');
-                                refresh();
-                              } catch (err: any) {
-                                notify(err?.message || 'Erro ao aprovar proposta.', 'error');
-                              } finally {
-                                setBusyActionId(null);
-                              }
-                            }}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-black text-white cursor-pointer"
-                          >
-                            {busyActionId === neg.id ? 'A aprovar...' : 'Aprovar'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyActionId === neg.id}
-                            onClick={() =>
-                              openRejectPrompt(
-                                `Recusar proposta de ${neg.buyerName}`,
-                                'Motivo...',
-                                async reason => {
-                                  setBusyActionId(neg.id);
-                                  try {
-                                    await rejectNegotiationProposalAsync(neg.id, reason);
-                                    notify('Proposta recusada.');
-                                    refresh();
-                                  } catch (err: any) {
-                                    notify(err?.message || 'Erro ao recusar proposta.', 'error');
-                                  } finally {
-                                    setBusyActionId(null);
+                  <div className="space-y-3">
+                    {filteredNegotiations.map(neg => {
+                      const isAdminBuyer = neg.buyerId === currentUser.id;
+                      const sellerResponded =
+                        isAdminBuyer &&
+                        neg.lastOfferBy === 'seller' &&
+                        neg.status === 'contraproposta';
+                      return (
+                        <div
+                          key={neg.id}
+                          className={`p-4 rounded-2xl bg-[#101830] border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                            sellerResponded ? 'border-amber-400/70' : 'border-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <img
+                              src={neg.productImage}
+                              alt={neg.productName}
+                              loading="lazy"
+                              decoding="async"
+                              onError={ev => {
+                                ev.currentTarget.onerror = null;
+                                ev.currentTarget.src =
+                                  'https://images.unsplash.com/photo-1526738549149-8e07eca6c147?w=800&auto=format&fit=crop&q=80';
+                              }}
+                              className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-700 bg-slate-900"
+                            />
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-black text-white truncate">
+                                  {neg.productName}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-black px-2 py-0.5 rounded uppercase ${
+                                    neg.status === 'aceite'
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : neg.status === 'contraproposta'
+                                      ? 'bg-amber-500/20 text-amber-300'
+                                      : neg.status === 'concluida'
+                                      ? 'bg-blue-500/20 text-[#38BDF8]'
+                                      : neg.status === 'recusada' || neg.status === 'cancelada'
+                                      ? 'bg-red-500/20 text-red-300'
+                                      : 'bg-slate-800 text-amber-300'
+                                  }`}
+                                >
+                                  {neg.status}
+                                </span>
+                                {isAdminBuyer && (
+                                  <span className="text-[10px] font-black px-2 py-0.5 rounded bg-[#2563EB]/30 text-[#38BDF8]">
+                                    Tua Proposta
+                                  </span>
+                                )}
+                                {sellerResponded && (
+                                  <span className="text-[10px] font-black px-2 py-0.5 rounded bg-amber-400 text-neutral-950">
+                                    Vendedor Respondeu!
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-slate-400">
+                                Comprador: <strong className="text-slate-200">{neg.buyerName}</strong> · Vendedor:{' '}
+                                <strong className="text-slate-200">{neg.sellerName}</strong>
+                              </div>
+                              <div className="text-xs text-slate-300 flex flex-wrap items-center gap-2">
+                                <span>
+                                  Anunciado:{' '}
+                                  <span className="line-through text-slate-500 tabular-nums">
+                                    {formatKz(neg.listedPrice)}
+                                  </span>
+                                </span>
+                                <span>·</span>
+                                <span>
+                                  Proposta Atual:{' '}
+                                  <strong className="text-amber-400 tabular-nums">
+                                    {formatKz(neg.currentProposedPrice)}
+                                  </strong>
+                                </span>
+                                <span>·</span>
+                                <span className="text-slate-400">
+                                  {neg.messages?.length || 0} mensagens
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveNegId(neg.id);
+                                setNegCounterOpen(false);
+                                setNegCounterValue(String(neg.currentProposedPrice));
+                                setNegChatInput('');
+                              }}
+                              className="px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              <span>Ver Chat / Negociar</span>
+                            </button>
+
+                            {isAdminBuyer && neg.status === 'aceite' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const targetLst = listings.find(l => l.id === neg.listingId);
+                                  if (!targetLst) {
+                                    notify('Anúncio associado não encontrado.', 'error');
+                                    return;
                                   }
-                                }
-                              )
-                            }
-                            className="px-3.5 py-2 rounded-xl bg-red-600/80 hover:bg-red-600 disabled:opacity-50 text-xs font-bold text-white cursor-pointer"
-                          >
-                            Recusar
-                          </button>
+                                  setBuyListingConfirm({
+                                    listing: targetLst,
+                                    price: neg.currentProposedPrice,
+                                    negotiationId: neg.id
+                                  });
+                                }}
+                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
+                              >
+                                Comprar ({formatKz(neg.currentProposedPrice)})
+                              </button>
+                            )}
+
+                            {neg.status === 'aguardando_adm' && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyActionId === neg.id}
+                                  onClick={async () => {
+                                    setBusyActionId(neg.id);
+                                    try {
+                                      await approveNegotiationProposalAsync(neg.id);
+                                      notify('Proposta aprovada!');
+                                      refresh();
+                                    } catch (err: any) {
+                                      notify(err?.message || 'Erro ao aprovar proposta.', 'error');
+                                    } finally {
+                                      setBusyActionId(null);
+                                    }
+                                  }}
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-black text-white cursor-pointer"
+                                >
+                                  {busyActionId === neg.id ? 'A aprovar...' : 'Aprovar'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyActionId === neg.id}
+                                  onClick={() =>
+                                    openRejectPrompt(
+                                      `Recusar proposta de ${neg.buyerName}`,
+                                      'Motivo...',
+                                      async reason => {
+                                        setBusyActionId(neg.id);
+                                        try {
+                                          await rejectNegotiationProposalAsync(neg.id, reason);
+                                          notify('Proposta recusada.');
+                                          refresh();
+                                        } catch (err: any) {
+                                          notify(err?.message || 'Erro ao recusar proposta.', 'error');
+                                        } finally {
+                                          setBusyActionId(null);
+                                        }
+                                      }
+                                    )
+                                  }
+                                  className="px-3.5 py-2 rounded-xl bg-red-600/80 hover:bg-red-600 disabled:opacity-50 text-xs font-bold text-white cursor-pointer"
+                                >
+                                  Recusar
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  ))
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}
@@ -2696,6 +3126,596 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
           </form>
         </div>
       )}
+
+      {/* ============================================================ */}
+      {/* MODAL: PROPOR PREÇO / INICIAR NEGOCIAÇÃO EM REVENDA P2P */}
+      {/* ============================================================ */}
+      {proposeListing && (
+        <div
+          onClick={() => setProposeListing(null)}
+          className="fixed inset-0 z-[105] bg-black/85 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <form
+            onClick={e => e.stopPropagation()}
+            onSubmit={e => {
+              e.preventDefault();
+              const cleanVal = Number(String(proposePrice).replace(/[^\d.]/g, ''));
+              if (!Number.isFinite(cleanVal) || cleanVal <= 0) {
+                notify('Insere um valor de proposta válido superior a 0 Kz.', 'error');
+                return;
+              }
+              try {
+                const neg = createNegotiation(
+                  proposeListing.id,
+                  currentUser.id,
+                  cleanVal,
+                  proposeMessage.trim(),
+                  currentUser.name || 'Administrador BABA'
+                );
+                setProposeListing(null);
+                setOpsSubTab('negociacoes');
+                setActiveNegId(neg.id);
+                setNegCounterOpen(false);
+                setNegCounterValue(String(neg.currentProposedPrice));
+                setNegChatInput('');
+                notify(`Proposta de ${formatKz(cleanVal)} enviada para ${proposeListing.sellerName}!`);
+                refresh();
+              } catch (err: any) {
+                notify(err?.message || 'Erro ao enviar proposta.', 'error');
+              }
+            }}
+            className="bg-[#0A1026] border border-blue-500/60 rounded-3xl max-w-md w-full p-5 sm:p-6 space-y-4 text-white shadow-2xl text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Tag className="w-4 h-4 text-amber-400" />
+                <h3 className="text-base font-black text-white">Propor Preço ao Vendedor</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProposeListing(null)}
+                className="p-1.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3 p-3 rounded-2xl bg-[#101830] border border-slate-800">
+              <img
+                src={proposeListing.imageUrl}
+                alt={proposeListing.productName}
+                onError={ev => {
+                  ev.currentTarget.onerror = null;
+                  ev.currentTarget.src =
+                    'https://images.unsplash.com/photo-1526738549149-8e07eca6c147?w=800&auto=format&fit=crop&q=80';
+                }}
+                className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-700"
+              />
+              <div className="min-w-0">
+                <div className="text-sm font-black text-white truncate">
+                  {proposeListing.productName}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Vendedor: <strong className="text-slate-200">{proposeListing.sellerName}</strong>
+                </div>
+                <div className="text-xs font-bold text-amber-400 tabular-nums">
+                  Preço anunciado: {formatKz(proposeListing.listingPrice)}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-slate-300 font-bold mb-1">
+                Valor da Proposta (Kz): *
+              </label>
+              <input
+                type="number"
+                min="1"
+                required
+                value={proposePrice}
+                onChange={e => setProposePrice(e.target.value)}
+                placeholder="Ex: 25000"
+                className="w-full p-2.5 rounded-xl bg-[#101830] border border-slate-700 text-white text-sm font-black tabular-nums focus:outline-none focus:border-[#38BDF8]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-slate-300 font-bold mb-1">
+                Mensagem para o vendedor:
+              </label>
+              <textarea
+                rows={3}
+                value={proposeMessage}
+                onChange={e => setProposeMessage(e.target.value)}
+                placeholder="Escreve uma mensagem para combinar o valor com o vendedor..."
+                className="w-full p-2.5 rounded-xl bg-[#101830] border border-slate-700 text-white focus:outline-none focus:border-[#38BDF8]"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setProposeListing(null)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-black cursor-pointer"
+              >
+                Enviar Proposta
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* MODAL: CONFIRMAR COMPRA DE PRODUTO EM REVENDA */}
+      {/* ============================================================ */}
+      {buyListingConfirm && (
+        <div
+          onClick={() => setBuyListingConfirm(null)}
+          className="fixed inset-0 z-[106] bg-black/85 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="bg-[#0A1026] border border-emerald-500/60 rounded-3xl max-w-md w-full p-5 sm:p-6 space-y-4 text-white shadow-2xl text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <ShoppingBag className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-base font-black text-white">Confirmar Compra de Revenda</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBuyListingConfirm(null)}
+                className="p-1.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3 p-3 rounded-2xl bg-[#101830] border border-slate-800">
+              <img
+                src={buyListingConfirm.listing.imageUrl}
+                alt={buyListingConfirm.listing.productName}
+                onError={ev => {
+                  ev.currentTarget.onerror = null;
+                  ev.currentTarget.src =
+                    'https://images.unsplash.com/photo-1526738549149-8e07eca6c147?w=800&auto=format&fit=crop&q=80';
+                }}
+                className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-700"
+              />
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-sm font-black text-white truncate">
+                  {buyListingConfirm.listing.productName}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Vendedor:{' '}
+                  <strong className="text-slate-200">{buyListingConfirm.listing.sellerName}</strong>
+                </div>
+                <div className="text-sm font-black text-emerald-400 tabular-nums">
+                  Total a Pagar: {formatKz(buyListingConfirm.price)}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-[#112456]/70 border border-blue-500/35 space-y-1 text-[11px] text-slate-200">
+              <div>
+                Saldo atual Carteira ADM:{' '}
+                <strong className="text-[#38BDF8] tabular-nums">
+                  {formatKz(adminWallet.availableBalance)}
+                </strong>
+              </div>
+              {adminWallet.availableBalance < buyListingConfirm.price && (
+                <p className="text-amber-300">
+                  Como Administrador, o valor em falta será automaticamente dotado na Carteira ADM e creditado de imediato ao vendedor.
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setBuyListingConfirm(null)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    purchaseResaleListing(
+                      buyListingConfirm.listing.id,
+                      currentUser.id,
+                      buyListingConfirm.price
+                    );
+                    notify(
+                      `Compra de "${buyListingConfirm.listing.productName}" concluída! Vendedor pago e artigo transferido.`
+                    );
+                    setBuyListingConfirm(null);
+                    setActiveNegId(null);
+                    refresh();
+                  } catch (err: any) {
+                    notify(err?.message || 'Erro ao concluir compra.', 'error');
+                  }
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black cursor-pointer"
+              >
+                Confirmar Compra
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* MODAL: CHAT & MESA DE NEGOCIAÇÃO DO ADMINISTRADOR */}
+      {/* ============================================================ */}
+      {activeNeg && (() => {
+        const isAdminBuyer = activeNeg.buyerId === currentUser.id;
+        const isClosed = ['concluida', 'cancelada', 'recusada'].includes(activeNeg.status);
+        const awaitingAdm = activeNeg.status === 'aguardando_adm';
+        const targetListing = listings.find(l => l.id === activeNeg.listingId);
+
+        return (
+          <div
+            onClick={() => setActiveNegId(null)}
+            className="fixed inset-0 z-[105] bg-black/85 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              className="bg-[#0A1026] border border-blue-500/60 rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[90vh] text-white"
+            >
+              {/* Header */}
+              <div className="p-4 bg-[#112456] border-b border-slate-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <img
+                    src={activeNeg.productImage}
+                    alt={activeNeg.productName}
+                    onError={ev => {
+                      ev.currentTarget.onerror = null;
+                      ev.currentTarget.src =
+                        'https://images.unsplash.com/photo-1526738549149-8e07eca6c147?w=800&auto=format&fit=crop&q=80';
+                    }}
+                    className="w-11 h-11 rounded-xl object-cover border border-slate-700 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">
+                      Mesa de Negociação P2P · Admin
+                    </div>
+                    <h3 className="text-sm font-black text-white truncate">
+                      {activeNeg.productName}
+                    </h3>
+                    <div className="text-[11px] text-slate-300 truncate">
+                      Comprador: <strong>{activeNeg.buyerName}</strong> · Vendedor:{' '}
+                      <strong>{activeNeg.sellerName}</strong>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveNegId(null)}
+                  className="p-1.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Price & Status Summary */}
+              <div className="p-3 sm:px-5 bg-[#101830] border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <span className="text-[10px] uppercase text-slate-400 font-bold block">
+                    Preço Anunciado
+                  </span>
+                  <span className="text-slate-300 line-through font-bold tabular-nums">
+                    {formatKz(activeNeg.listedPrice)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-amber-400 font-bold block">
+                    Proposta Atual
+                  </span>
+                  <span className="text-base font-black text-amber-400 tabular-nums">
+                    {formatKz(activeNeg.currentProposedPrice)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-slate-400 font-bold block">
+                    Estado
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-lg bg-slate-800 text-[#38BDF8] font-black uppercase text-[10px]">
+                    {activeNeg.status}
+                  </span>
+                </div>
+              </div>
+
+              {/* Accepted Banner */}
+              {activeNeg.status === 'aceite' && isAdminBuyer && (
+                <div className="p-3 bg-emerald-950/80 border-b border-emerald-500/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-emerald-200 font-bold">
+                    Acordo fechado por {formatKz(activeNeg.currentProposedPrice)}! Podes concluir a compra agora.
+                  </span>
+                  {targetListing && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBuyListingConfirm({
+                          listing: targetListing,
+                          price: activeNeg.currentProposedPrice,
+                          negotiationId: activeNeg.id
+                        })
+                      }
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black cursor-pointer"
+                    >
+                      Comprar por {formatKz(activeNeg.currentProposedPrice)}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Messages */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#070B19] min-h-[220px]">
+                {(activeNeg.messages || []).length === 0 ? (
+                  <div className="text-center text-xs text-slate-500 py-8">
+                    Nenhuma mensagem ainda nesta negociação.
+                  </div>
+                ) : (
+                  (activeNeg.messages || []).map(msg => {
+                    const isMine = msg.senderId === currentUser.id;
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                      >
+                        <span className="text-[10px] text-slate-400 mb-0.5 px-1">
+                          {isMine ? 'Tu (Admin)' : msg.senderName} ·{' '}
+                          {new Date(msg.timestamp).toLocaleTimeString('pt-AO', {
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })}
+                        </span>
+                        <div
+                          className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                            isMine
+                              ? 'bg-[#2563EB] text-white rounded-tr-xs'
+                              : 'bg-[#101830] text-slate-100 border border-slate-700 rounded-tl-xs'
+                          }`}
+                        >
+                          {msg.text}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Counter-offer inline box for Admin Buyer */}
+              {negCounterOpen && isAdminBuyer && !isClosed && (
+                <div className="p-3 bg-[#112456] border-t border-blue-500/40 flex flex-wrap items-end gap-2 text-xs">
+                  <div className="flex-1 min-w-[160px]">
+                    <label className="block text-[10px] font-bold text-[#38BDF8] mb-1">
+                      Novo valor da tua proposta (Kz):
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={negCounterValue}
+                      onChange={e => setNegCounterValue(e.target.value)}
+                      className="w-full p-2 rounded-xl bg-[#0A1026] border border-slate-700 text-white font-black tabular-nums focus:outline-none focus:border-[#38BDF8]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = Number(negCounterValue);
+                      if (!Number.isFinite(val) || val <= 0) {
+                        notify('Insere um valor válido superior a zero.', 'error');
+                        return;
+                      }
+                      try {
+                        respondBuyerNegotiation(activeNeg.id, 'contraproposta', val);
+                        setNegCounterOpen(false);
+                        notify(`Nova proposta de ${formatKz(val)} enviada ao vendedor!`);
+                        refresh();
+                      } catch (err: any) {
+                        notify(err?.message || 'Erro ao enviar contraproposta.', 'error');
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-black cursor-pointer"
+                  >
+                    Enviar Valor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNegCounterOpen(false)}
+                    className="px-3 py-2 rounded-xl bg-slate-800 text-slate-300 font-bold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              )}
+
+              {/* Action Bar for Admin Buyer */}
+              {isAdminBuyer && !isClosed && !awaitingAdm && (
+                <div className="p-3 bg-[#101830] border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  {activeNeg.lastOfferBy === 'seller' ? (
+                    <>
+                      <span className="text-amber-300 font-bold">
+                        Vendedor propôs {formatKz(activeNeg.currentProposedPrice)}:
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              respondBuyerNegotiation(activeNeg.id, 'aceitar');
+                              notify('Valor aceite! Podes concluir a compra.');
+                              refresh();
+                            } catch (err: any) {
+                              notify(err?.message || 'Erro ao aceitar valor.', 'error');
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black cursor-pointer"
+                        >
+                          Aceitar Valor
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNegCounterValue(String(activeNeg.currentProposedPrice));
+                            setNegCounterOpen(true);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-[#38BDF8] font-bold cursor-pointer"
+                        >
+                          Nova Proposta
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              respondBuyerNegotiation(activeNeg.id, 'recusar');
+                              notify('Negociação cancelada.');
+                              refresh();
+                            } catch (err: any) {
+                              notify(err?.message || 'Erro ao cancelar.', 'error');
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-red-600/80 hover:bg-red-600 text-white font-bold cursor-pointer"
+                        >
+                          Desistir
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-slate-400">
+                        Podes ajustar o valor da proposta ou conversar com o vendedor:
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNegCounterValue(String(activeNeg.currentProposedPrice));
+                            setNegCounterOpen(true);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-black cursor-pointer"
+                        >
+                          Propor Novo Preço
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              respondBuyerNegotiation(activeNeg.id, 'recusar');
+                              notify('Negociação cancelada.');
+                              refresh();
+                            } catch (err: any) {
+                              notify(err?.message || 'Erro ao cancelar.', 'error');
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-red-600/80 hover:bg-red-600 text-white font-bold cursor-pointer"
+                        >
+                          Desistir
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Moderation Bar if awaitingAdm */}
+              {awaitingAdm && (
+                <div className="p-3 bg-purple-950/60 border-t border-purple-500/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-purple-200 font-bold">
+                    Proposta a aguardar aprovação administrativa:
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busyActionId === activeNeg.id}
+                      onClick={async () => {
+                        setBusyActionId(activeNeg.id);
+                        try {
+                          await approveNegotiationProposalAsync(activeNeg.id);
+                          notify('Proposta aprovada!');
+                          refresh();
+                        } catch (err: any) {
+                          notify(err?.message || 'Erro ao aprovar.', 'error');
+                        } finally {
+                          setBusyActionId(null);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black cursor-pointer"
+                    >
+                      Aprovar Proposta
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openRejectPrompt(
+                          `Recusar proposta de ${activeNeg.buyerName}`,
+                          'Motivo...',
+                          async reason => {
+                            await rejectNegotiationProposalAsync(activeNeg.id, reason);
+                            notify('Proposta recusada.');
+                            refresh();
+                          }
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-red-600 text-white font-bold cursor-pointer"
+                    >
+                      Recusar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Chat Input */}
+              {!isClosed && (
+                <form
+                  onSubmit={e => {
+                    e.preventDefault();
+                    if (!negChatInput.trim()) return;
+                    try {
+                      sendNegotiationMessage(
+                        activeNeg.id,
+                        currentUser.id,
+                        currentUser.name || 'Administrador BABA',
+                        negChatInput.trim()
+                      );
+                      setNegChatInput('');
+                      refresh();
+                    } catch (err: any) {
+                      notify(err?.message || 'Erro ao enviar mensagem.', 'error');
+                    }
+                  }}
+                  className="p-3 bg-[#0A1026] border-t border-slate-800 flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={negChatInput}
+                    onChange={e => setNegChatInput(e.target.value)}
+                    placeholder="Escreve uma mensagem para o vendedor..."
+                    className="flex-1 px-3 py-2 rounded-xl bg-[#101830] border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#38BDF8]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!negChatInput.trim()}
+                    className="px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-black flex items-center gap-1 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Enviar</span>
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

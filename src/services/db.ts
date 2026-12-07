@@ -454,6 +454,7 @@ async function ensureAdminProfileAndWallet(fbUser: { uid: string; email?: string
   }
 
   await Promise.all([publishLoginHints(adminUser), publishReferralCodeMap(adminUser)]);
+  seedStarterCatalogToFirestore().catch(() => {});
   return adminUser;
 }
 
@@ -1047,7 +1048,11 @@ export function createProduct(productData: Omit<Product, 'id'>): Product {
 
 export async function seedStarterCatalogToFirestore(): Promise<number> {
   assertAdminCaller();
-  const existingIds = new Set(memoryProducts.map(p => p.id));
+  const existingIds = new Set<string>(memoryProducts.map(p => p.id));
+  try {
+    const snap = await getDocs(collection(firestore, 'products'));
+    snap.forEach(d => existingIds.add(d.id));
+  } catch {}
   const missing = CATALOG_IMPORT_TEMPLATES.filter(p => !existingIds.has(p.id));
   if (missing.length === 0) return 0;
 
@@ -2933,15 +2938,31 @@ export function purchaseResaleListing(
   }
 
   const wallet = getWallet(buyerId);
-  const spendable = getSpendableBalance(buyerId);
+  let spendable = getSpendableBalance(buyerId);
+  const isAdminCallerBuyer =
+    buyerId === ADMIN_UID &&
+    (auth.currentUser?.uid === ADMIN_UID || isAdminUserRecord(currentUserRecord));
+
   if (numericPaidPrice > spendable) {
-    const reserved = getPendingReservedAmount(buyerId);
-    if (reserved > 0 && numericPaidPrice <= wallet.availableBalance) {
-      throw new Error(
-        `Já tens ${formatMoney(reserved)} em movimentos pendentes de aprovação. O teu saldo livre atual é ${formatMoney(spendable)}.`
+    if (isAdminCallerBuyer) {
+      const shortfall = numericPaidPrice - spendable;
+      adjustUserBalance(
+        buyerId,
+        shortfall,
+        'add',
+        `Dotação Administrativa para Compra P2P (${listing.productName})`,
+        ADMIN_UID
       );
+      spendable = getSpendableBalance(buyerId);
+    } else {
+      const reserved = getPendingReservedAmount(buyerId);
+      if (reserved > 0 && numericPaidPrice <= wallet.availableBalance) {
+        throw new Error(
+          `Já tens ${formatMoney(reserved)} em movimentos pendentes de aprovação. O teu saldo livre atual é ${formatMoney(spendable)}.`
+        );
+      }
+      throw new Error('Saldo insuficiente na carteira para concluir esta compra.');
     }
-    throw new Error('Saldo insuficiente na carteira para concluir esta compra.');
   }
 
   const confirmed = executeConfirmedResaleSettlement(listing, buyerId, numericPaidPrice);
@@ -3550,30 +3571,53 @@ export function sendNegotiationMessage(
     timestamp: nowIso
   };
 
-  const nextPrice =
-    newPrice !== undefined && Number.isFinite(Number(newPrice)) && Number(newPrice) > 0
-      ? Number(newPrice)
-      : existing.currentProposedPrice;
+  const hasNewPrice =
+    newPrice !== undefined && Number.isFinite(Number(newPrice)) && Number(newPrice) > 0;
+  const nextPrice = hasNewPrice ? Number(newPrice) : existing.currentProposedPrice;
+  const nextLastOfferBy = hasNewPrice
+    ? senderId === existing.sellerId
+      ? 'seller'
+      : 'buyer'
+    : existing.lastOfferBy;
 
   const updated: Negotiation = {
     ...existing,
     currentProposedPrice: nextPrice,
-    lastOfferBy: senderId === existing.sellerId ? 'seller' : 'buyer',
+    lastOfferBy: nextLastOfferBy,
     updatedAt: nowIso,
     messages: [...(existing.messages || []), newMsg]
   };
   negBuyerMap.set(updated.id, updated);
   rebuildNegotiationsFromMaps();
 
-  const recipientId = senderId === existing.sellerId ? existing.buyerId : existing.sellerId;
-  createNotification(
-    recipientId,
-    `Mensagem na Negociação — ${existing.productName}`,
-    `${senderName}: ${newMsg.text.slice(0, 80)}`,
-    'negociacao',
-    'negociacao',
-    negotiationId
-  );
+  if (senderId !== existing.sellerId && senderId !== existing.buyerId) {
+    createNotification(
+      existing.buyerId,
+      `Mensagem na Negociação — ${existing.productName}`,
+      `${senderName}: ${newMsg.text.slice(0, 80)}`,
+      'negociacao',
+      'negociacao',
+      negotiationId
+    );
+    createNotification(
+      existing.sellerId,
+      `Mensagem na Negociação — ${existing.productName}`,
+      `${senderName}: ${newMsg.text.slice(0, 80)}`,
+      'negociacao',
+      'negociacao',
+      negotiationId
+    );
+  } else {
+    const recipientId = senderId === existing.sellerId ? existing.buyerId : existing.sellerId;
+    createNotification(
+      recipientId,
+      `Mensagem na Negociação — ${existing.productName}`,
+      `${senderName}: ${newMsg.text.slice(0, 80)}`,
+      'negociacao',
+      'negociacao',
+      negotiationId
+    );
+  }
 
   dispatchDbChange();
   writeDocToCloudFirestore('negotiations', negotiationId, updated, true).catch(() => {});
