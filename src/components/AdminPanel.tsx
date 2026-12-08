@@ -163,6 +163,7 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
 
   // Resale negotiation & purchase modals
   const [proposeListing, setProposeListing] = useState<ResaleListing | null>(null);
+  const [proposeBuyerName, setProposeBuyerName] = useState('');
   const [proposePrice, setProposePrice] = useState('');
   const [proposeMessage, setProposeMessage] = useState('');
   const [buyListingConfirm, setBuyListingConfirm] = useState<{
@@ -1966,12 +1967,13 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                   <div className="space-y-3">
                     {filteredListings.map(lst => {
                       const isMine = lst.sellerId === currentUser.id;
-                      const existingAdminNeg = negotiations.find(
+                      const adminNegsForListing = negotiations.filter(
                         n =>
                           n.listingId === lst.id &&
                           n.buyerId === currentUser.id &&
                           !['recusada', 'cancelada', 'concluida'].includes(n.status)
                       );
+                      const canStartMoreNegs = adminNegsForListing.length < 5;
                       return (
                         <div
                           key={lst.id}
@@ -2040,13 +2042,26 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                                   {lst.customDescription}
                                 </p>
                               )}
-                              {existingAdminNeg && (
-                                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 rounded-lg mt-1">
-                                  <MessageSquare className="w-3 h-3" />
-                                  <span>
-                                    Negociação em curso: {formatKz(existingAdminNeg.currentProposedPrice)} (
-                                    {existingAdminNeg.status})
-                                  </span>
+                              {adminNegsForListing.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                  {adminNegsForListing.map((negItem, idx) => (
+                                    <button
+                                      key={negItem.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setActiveNegId(negItem.id);
+                                        setNegCounterOpen(false);
+                                        setNegCounterValue(String(negItem.currentProposedPrice));
+                                        setNegChatInput('');
+                                      }}
+                                      className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 hover:text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-2.5 py-1 rounded-lg cursor-pointer transition-colors"
+                                    >
+                                      <MessageSquare className="w-3 h-3 shrink-0" />
+                                      <span>
+                                        #{idx + 1} {negItem.buyerName}: {formatKz(negItem.currentProposedPrice)}
+                                      </span>
+                                    </button>
+                                  ))}
                                 </div>
                               )}
                             </div>
@@ -2104,36 +2119,26 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
 
                             {lst.status === 'ativo' && !isMine && (
                               <>
-                                {existingAdminNeg ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setActiveNegId(existingAdminNeg.id);
-                                      setNegCounterOpen(false);
-                                      setNegCounterValue(String(existingAdminNeg.currentProposedPrice));
-                                      setNegChatInput('');
-                                    }}
-                                    className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 text-xs font-black flex items-center gap-1.5 cursor-pointer"
-                                  >
-                                    <MessageSquare className="w-3.5 h-3.5" />
-                                    <span>Abrir Negociação</span>
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setProposeListing(lst);
-                                      setProposePrice(String(Math.round(lst.listingPrice * 0.9)));
-                                      setProposeMessage(
-                                        `Olá ${lst.sellerName}, tenho interesse em adquirir "${lst.productName}" pelo valor proposto.`
-                                      );
-                                    }}
-                                    className="px-3.5 py-2 rounded-xl bg-[#112456] hover:bg-[#193375] border border-[#38BDF8]/50 text-[#38BDF8] text-xs font-black flex items-center gap-1.5 cursor-pointer"
-                                  >
-                                    <Tag className="w-3.5 h-3.5" />
-                                    <span>Propor Preço / Negociar</span>
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  disabled={!canStartMoreNegs}
+                                  onClick={() => {
+                                    setProposeListing(lst);
+                                    setProposeBuyerName('');
+                                    setProposePrice(String(Math.round(lst.listingPrice * 0.9)));
+                                    setProposeMessage(
+                                      `Olá ${lst.sellerName}, tenho interesse em adquirir "${lst.productName}" pelo valor proposto.`
+                                    );
+                                  }}
+                                  className="px-3.5 py-2 rounded-xl bg-[#112456] hover:bg-[#193375] disabled:opacity-50 disabled:cursor-not-allowed border border-[#38BDF8]/50 text-[#38BDF8] text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Tag className="w-3.5 h-3.5" />
+                                  <span>
+                                    {canStartMoreNegs
+                                      ? `Nova Proposta (${adminNegsForListing.length}/5)`
+                                      : 'Limite (5/5)'}
+                                  </span>
+                                </button>
 
                                 <button
                                   type="button"
@@ -2288,6 +2293,37 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                               <MessageSquare className="w-3.5 h-3.5" />
                               <span>Ver Chat / Negociar</span>
                             </button>
+
+                            {(() => {
+                              const lstForNeg = listings.find(l => l.id === neg.listingId);
+                              if (!lstForNeg || lstForNeg.status !== 'ativo' || lstForNeg.sellerId === currentUser.id) {
+                                return null;
+                              }
+                              const openCount = negotiations.filter(
+                                x =>
+                                  x.listingId === lstForNeg.id &&
+                                  x.buyerId === currentUser.id &&
+                                  !['recusada', 'cancelada', 'concluida'].includes(x.status)
+                              ).length;
+                              if (openCount >= 5) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setProposeListing(lstForNeg);
+                                    setProposeBuyerName('');
+                                    setProposePrice(String(Math.round(lstForNeg.listingPrice * 0.9)));
+                                    setProposeMessage(
+                                      `Olá ${lstForNeg.sellerName}, tenho interesse em adquirir "${lstForNeg.productName}" pelo valor proposto.`
+                                    );
+                                  }}
+                                  className="px-3 py-2 rounded-xl bg-[#112456] hover:bg-[#193375] border border-[#38BDF8]/50 text-[#38BDF8] text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Tag className="w-3.5 h-3.5" />
+                                  <span>+ Nova ({openCount}/5)</span>
+                                </button>
+                              );
+                            })()}
 
                             {isAdminBuyer && neg.status === 'aceite' && (
                               <button
@@ -3144,21 +3180,24 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                 notify('Insere um valor de proposta válido superior a 0 Kz.', 'error');
                 return;
               }
+              const chosenName =
+                proposeBuyerName.trim() || currentUser.name || 'Administrador BABA';
               try {
                 const neg = createNegotiation(
                   proposeListing.id,
                   currentUser.id,
                   cleanVal,
                   proposeMessage.trim(),
-                  currentUser.name || 'Administrador BABA'
+                  chosenName
                 );
                 setProposeListing(null);
-                setOpsSubTab('negociacoes');
                 setActiveNegId(neg.id);
                 setNegCounterOpen(false);
                 setNegCounterValue(String(neg.currentProposedPrice));
                 setNegChatInput('');
-                notify(`Proposta de ${formatKz(cleanVal)} enviada para ${proposeListing.sellerName}!`);
+                notify(
+                  `Proposta de ${formatKz(cleanVal)} como "${chosenName}" enviada para ${proposeListing.sellerName}!`
+                );
                 refresh();
               } catch (err: any) {
                 notify(err?.message || 'Erro ao enviar proposta.', 'error');
@@ -3169,7 +3208,19 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
                 <Tag className="w-4 h-4 text-amber-400" />
-                <h3 className="text-base font-black text-white">Propor Preço ao Vendedor</h3>
+                <div>
+                  <h3 className="text-base font-black text-white">Propor Preço ao Revendedor</h3>
+                  <p className="text-[10px] text-slate-400">
+                    Conversa{' '}
+                    {negotiations.filter(
+                      n =>
+                        n.listingId === proposeListing.id &&
+                        n.buyerId === currentUser.id &&
+                        !['recusada', 'cancelada', 'concluida'].includes(n.status)
+                    ).length + 1}{' '}
+                    de 5 disponíveis para este artigo
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -3202,6 +3253,47 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                   Preço anunciado: {formatKz(proposeListing.listingPrice)}
                 </div>
               </div>
+            </div>
+
+            {(() => {
+              const activeForThis = negotiations.filter(
+                n =>
+                  n.listingId === proposeListing.id &&
+                  n.buyerId === currentUser.id &&
+                  !['recusada', 'cancelada', 'concluida'].includes(n.status)
+              );
+              if (activeForThis.length === 0) return null;
+              return (
+                <div className="p-2.5 rounded-xl bg-[#112456]/60 border border-blue-500/30 space-y-1.5">
+                  <div className="text-[10px] font-black uppercase text-[#38BDF8]">
+                    Conversas já ativas neste artigo ({activeForThis.length}/5):
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeForThis.map((item, idx) => (
+                      <span
+                        key={item.id}
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-900/90 border border-slate-700 text-amber-300"
+                      >
+                        #{idx + 1} {item.buyerName} ({formatKz(item.currentProposedPrice)})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div>
+              <label className="block text-slate-300 font-bold mb-1">
+                Nome a mostrar para o revendedor (qualquer nome): *
+              </label>
+              <input
+                type="text"
+                required
+                value={proposeBuyerName}
+                onChange={e => setProposeBuyerName(e.target.value)}
+                placeholder="Ex: Carlos Mendes, Loja Luanda, Comprador VIP..."
+                className="w-full p-2.5 rounded-xl bg-[#101830] border border-slate-700 text-white text-xs font-bold focus:outline-none focus:border-[#38BDF8]"
+              />
             </div>
 
             <div>
@@ -3396,13 +3488,45 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveNegId(null)}
-                  className="p-1.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {targetListing &&
+                    targetListing.status === 'ativo' &&
+                    targetListing.sellerId !== currentUser.id &&
+                    (() => {
+                      const openCount = negotiations.filter(
+                        x =>
+                          x.listingId === targetListing.id &&
+                          x.buyerId === currentUser.id &&
+                          !['recusada', 'cancelada', 'concluida'].includes(x.status)
+                      ).length;
+                      if (openCount >= 5) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveNegId(null);
+                            setProposeListing(targetListing);
+                            setProposeBuyerName('');
+                            setProposePrice(String(Math.round(targetListing.listingPrice * 0.9)));
+                            setProposeMessage(
+                              `Olá ${targetListing.sellerName}, tenho interesse em adquirir "${targetListing.productName}" pelo valor proposto.`
+                            );
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                        >
+                          <Tag className="w-3 h-3" />
+                          <span>+ Nova Proposta ({openCount}/5)</span>
+                        </button>
+                      );
+                    })()}
+                  <button
+                    type="button"
+                    onClick={() => setActiveNegId(null)}
+                    className="p-1.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Price & Status Summary */}
@@ -3472,7 +3596,10 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                         className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                       >
                         <span className="text-[10px] text-slate-400 mb-0.5 px-1">
-                          {isMine ? 'Tu (Admin)' : msg.senderName} ·{' '}
+                          {isMine
+                            ? `Tu (${isAdminBuyer ? activeNeg.buyerName : 'Admin'})`
+                            : msg.senderName}{' '}
+                          ·{' '}
                           {new Date(msg.timestamp).toLocaleTimeString('pt-AO', {
                             hour: '2-digit',
                             minute: '2-digit'
@@ -3684,7 +3811,9 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                       sendNegotiationMessage(
                         activeNeg.id,
                         currentUser.id,
-                        currentUser.name || 'Administrador BABA',
+                        isAdminBuyer
+                          ? activeNeg.buyerName
+                          : currentUser.name || 'Administrador BABA',
                         negChatInput.trim()
                       );
                       setNegChatInput('');

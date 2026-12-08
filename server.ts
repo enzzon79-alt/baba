@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import http from 'node:http';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'node:path';
@@ -109,10 +110,16 @@ async function startServer(): Promise<void> {
     res.json(result);
   });
 
+  const httpServer = http.createServer(app);
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: { server: httpServer }
+      },
       appType: 'spa'
     });
     app.use(vite.middlewares);
@@ -124,7 +131,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`BABA SHOPPING server running on http://0.0.0.0:${PORT}`);
   });
 }

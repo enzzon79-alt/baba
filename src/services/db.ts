@@ -2780,28 +2780,34 @@ function executeConfirmedResaleSettlement(
   resaleOwnedMap.set(updatedListing.id, updatedListing);
   rebuildResaleListingsFromMaps();
 
+  let markedWinner = false;
   memoryNegotiations = memoryNegotiations.map(n => {
     if (n.listingId === listing.id) {
-      if (n.buyerId === buyerId || n.status === 'aceite') {
+      if (!markedWinner && (n.status === 'aceite' || (n.buyerId === buyerId && n.currentProposedPrice === paidPrice && !['recusada', 'cancelada', 'concluida'].includes(n.status)))) {
+        markedWinner = true;
         const updatedNeg: Negotiation = {
           ...n,
           status: 'concluida',
           statusMessage: 'Compra concluída automaticamente com sucesso!',
           updatedAt: nowIso
         };
+        if (negBuyerMap.has(n.id)) negBuyerMap.set(n.id, updatedNeg);
+        if (negSellerMap.has(n.id)) negSellerMap.set(n.id, updatedNeg);
         updateDoc(doc(firestore, 'negotiations', n.id), {
           status: updatedNeg.status,
           statusMessage: updatedNeg.statusMessage,
           updatedAt: nowIso
         }).catch(() => {});
         return updatedNeg;
-      } else if (n.status === 'pendente' || n.status === 'contraproposta' || n.status === 'aguardando_adm') {
+      } else if (n.status === 'pendente' || n.status === 'contraproposta' || n.status === 'aguardando_adm' || n.status === 'aceite') {
         const updatedNeg: Negotiation = {
           ...n,
           status: 'cancelada',
-          statusMessage: 'Artigo adquirido por outro comprador',
+          statusMessage: 'Artigo adquirido e negociação encerrada.',
           updatedAt: nowIso
         };
+        if (negBuyerMap.has(n.id)) negBuyerMap.set(n.id, updatedNeg);
+        if (negSellerMap.has(n.id)) negSellerMap.set(n.id, updatedNeg);
         updateDoc(doc(firestore, 'negotiations', n.id), {
           status: updatedNeg.status,
           statusMessage: updatedNeg.statusMessage,
@@ -2812,6 +2818,7 @@ function executeConfirmedResaleSettlement(
     }
     return n;
   });
+  rebuildNegotiationsFromMaps();
 
   const oldItemIdx = memoryUserProducts.findIndex(up => up.id === listing.userProductId);
   if (oldItemIdx !== -1) {
@@ -3294,7 +3301,20 @@ export function createNegotiation(
   }
 
   const buyer = memoryUsers.find(u => u.id === buyerId) || (currentUserRecord?.id === buyerId ? currentUserRecord : null);
-  const buyerName = customBuyerName || buyer?.name || 'Comprador';
+  const isAdminBuyer = buyerId === ADMIN_UID || (buyer ? isAdminUserRecord(buyer) : false);
+  if (isAdminBuyer) {
+    const activeAdminCount = memoryNegotiations.filter(
+      n =>
+        n.listingId === listingId &&
+        n.buyerId === buyerId &&
+        !['recusada', 'cancelada', 'concluida'].includes(n.status)
+    ).length;
+    if (activeAdminCount >= 5) {
+      throw new Error('Já atingiste o limite de 5 conversas de propostas ativas para este produto.');
+    }
+  }
+
+  const buyerName = String(customBuyerName || '').trim() || buyer?.name || 'Comprador';
   const nowIso = new Date().toISOString();
   const negId = `neg_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
