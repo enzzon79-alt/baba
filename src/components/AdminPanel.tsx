@@ -31,7 +31,6 @@ import {
   User,
   Product,
   OrderStatus,
-  AssistantConversation,
   ResaleListing,
   Negotiation
 } from '../types';
@@ -73,10 +72,6 @@ import {
   updateProduct,
   createProduct,
   seedStarterCatalogToFirestore,
-  getAllAssistantConversations,
-  adminReplyAssistantConversation,
-  adminUpdateAssistantStatus,
-  markAssistantConversationRead,
   formatKz,
   hasVerifiedIdentity,
   DB_STATE_EVENT
@@ -158,7 +153,6 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
   const [listingFilter, setListingFilter] = useState<'todos' | 'ativo' | 'pendente' | 'vendido'>('todos');
   const [listingSearch, setListingSearch] = useState('');
   const [negFilter, setNegFilter] = useState<'todas' | 'minhas' | 'aguardando_adm' | 'em_curso'>('todas');
-  const [settingsSubTab, setSettingsSubTab] = useState<'catalogo' | 'suporte'>('suporte');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogLimit, setCatalogLimit] = useState(30);
   const [seedingCatalog, setSeedingCatalog] = useState(false);
@@ -197,10 +191,6 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
   // Product editor modal
   const [editingProduct, setEditingProduct] = useState<Partial<Product> | null>(null);
   const [isNewProduct, setIsNewProduct] = useState(false);
-
-  // Assistant support reply
-  const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
-  const [replyText, setReplyText] = useState('');
 
   // Copied IBAN feedback
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -317,7 +307,6 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
   const listings = useMemo(() => getAllResaleListings(), [tick]);
   const negotiations = useMemo(() => getNegotiations(currentUser.id), [tick, currentUser.id]);
   const products = useMemo(() => getProducts(), [tick]);
-  const conversations = useMemo(() => getAllAssistantConversations(), [tick]);
 
   const nonAdminUsers = useMemo(
     () => users.filter(u => u && !isAdminUserRecord(u)),
@@ -368,10 +357,6 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
     [negotiations]
   );
   const adminWallet = useMemo(() => getWallet(currentUser.id), [tick, currentUser.id]);
-  const escalatedConvs = useMemo(
-    () => conversations.filter(c => c.status === 'aguardando_adm' || c.unreadByAdmin),
-    [conversations]
-  );
 
   const pendingOpsCount = pendingOrders.length + pendingListings.length + pendingNegs.length;
 
@@ -581,11 +566,6 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
       return true;
     });
   }, [nonAdminUsers, userFilter, userSearch]);
-
-  const selectedConv: AssistantConversation | undefined = useMemo(
-    () => conversations.find(c => c.id === selectedConvId) || conversations[0],
-    [conversations, selectedConvId]
-  );
 
   return (
     <div className="w-full max-w-5xl mx-auto space-y-5 pb-16">
@@ -947,7 +927,7 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
           }`}
         >
           <Settings className="w-4 h-4" />
-          <span>Ajustes{escalatedConvs.length > 0 ? ` (${escalatedConvs.length})` : ''}</span>
+          <span>Catálogo</span>
         </button>
       </div>
 
@@ -2464,183 +2444,22 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
           </div>
         )}
 
-        {/* ---------------- TAB 6: AJUSTES (SUPORTE JENIFFER & CATÁLOGO) ---------------- */}
+        {/* ---------------- TAB 6: CATÁLOGO OFICIAL & AJUSTES ---------------- */}
         {activeTab === 'ajustes' && (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
               <div>
                 <h2 className="text-lg font-black text-white flex items-center gap-2">
                   <Settings className="w-5 h-5 text-[#38BDF8]" />
-                  <span>Ajustes, Atendimento &amp; Catálogo Oficial</span>
+                  <span>Catálogo Oficial &amp; Ajustes</span>
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Responde a clientes encaminhados pela Assistente Jeniffer e gere os produtos oficiais.
+                  Gere os produtos oficiais do mercado, preços de atacado e stock disponível.
                 </p>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSettingsSubTab('suporte')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                    settingsSubTab === 'suporte'
-                      ? 'bg-[#2563EB] text-white'
-                      : 'bg-slate-800 text-slate-300'
-                  }`}
-                >
-                  Atendimento ({conversations.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSettingsSubTab('catalogo')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                    settingsSubTab === 'catalogo'
-                      ? 'bg-[#2563EB] text-white'
-                      : 'bg-slate-800 text-slate-300'
-                  }`}
-                >
-                  Catálogo ({products.length})
-                </button>
               </div>
             </div>
 
-            {settingsSubTab === 'suporte' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-5 space-y-2 max-h-[420px] overflow-y-auto pr-1">
-                  {conversations.length === 0 ? (
-                    <div className="p-6 rounded-2xl bg-[#101830] border border-slate-800 text-center text-xs text-slate-400">
-                      Nenhuma conversa de suporte ainda.
-                    </div>
-                  ) : (
-                    conversations.map(conv => (
-                      <button
-                        key={conv.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedConvId(conv.id);
-                          markAssistantConversationRead(conv.id, 'admin');
-                        }}
-                        className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer ${
-                          selectedConv?.id === conv.id
-                            ? 'bg-[#112456] border-[#2563EB]'
-                            : 'bg-[#101830] border-slate-800 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-black text-white truncate">
-                            {conv.userName}
-                          </span>
-                          <span
-                            className={`text-[9px] font-black px-2 py-0.5 rounded uppercase ${
-                              conv.status === 'aguardando_adm'
-                                ? 'bg-orange-500/25 text-orange-300'
-                                : conv.status === 'resolvido'
-                                ? 'bg-emerald-500/20 text-emerald-300'
-                                : 'bg-blue-500/20 text-blue-300'
-                            }`}
-                          >
-                            {conv.status}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-400 truncate mt-1">
-                          {conv.lastMessagePreview || conv.title}
-                        </p>
-                      </button>
-                    ))
-                  )}
-                </div>
-
-                <div className="lg:col-span-7 rounded-2xl bg-[#101830] border border-slate-800 flex flex-col h-[420px] overflow-hidden">
-                  {!selectedConv ? (
-                    <div className="flex-1 flex items-center justify-center text-xs text-slate-500">
-                      Seleciona uma conversa para responder ao cliente.
-                    </div>
-                  ) : (
-                    <>
-                      <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-black text-white">{selectedConv.userName}</div>
-                          <div className="text-[10px] text-slate-400">
-                            {selectedConv.userPhone} · {selectedConv.userProvince}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            adminUpdateAssistantStatus(
-                              selectedConv.id,
-                              selectedConv.status === 'resolvido' ? 'ativo' : 'resolvido'
-                            );
-                            notify('Estado do atendimento atualizado.');
-                            refresh();
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-emerald-400 cursor-pointer"
-                        >
-                          {selectedConv.status === 'resolvido' ? 'Reabrir' : 'Marcar Resolvido'}
-                        </button>
-                      </div>
-                      <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
-                        {selectedConv.messages.map(m => (
-                          <div
-                            key={m.id}
-                            className={`flex flex-col ${
-                              m.sender === 'admin' ? 'items-end' : 'items-start'
-                            }`}
-                          >
-                            <span className="text-[10px] text-slate-500 mb-0.5 px-1">
-                              {m.senderName}
-                            </span>
-                            <div
-                              className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
-                                m.sender === 'admin'
-                                  ? 'bg-[#2563EB] text-white'
-                                  : m.sender === 'jeniffer'
-                                  ? 'bg-slate-800 text-slate-200 border border-slate-700'
-                                  : 'bg-slate-900 text-white border border-slate-700'
-                              }`}
-                            >
-                              {m.text}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                      <form
-                        onSubmit={e => {
-                          e.preventDefault();
-                          if (!replyText.trim()) return;
-                          adminReplyAssistantConversation(
-                            selectedConv.id,
-                            currentUser,
-                            replyText.trim()
-                          );
-                          setReplyText('');
-                          notify('Resposta enviada ao cliente!');
-                          refresh();
-                        }}
-                        className="p-3 border-t border-slate-800 flex items-center gap-2"
-                      >
-                        <input
-                          type="text"
-                          value={replyText}
-                          onChange={e => setReplyText(e.target.value)}
-                          placeholder="Escreve a resposta oficial do Administrador..."
-                          className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#38BDF8]"
-                        />
-                        <button
-                          type="submit"
-                          disabled={!replyText.trim()}
-                          className="px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-500 text-white text-xs font-black flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>Enviar</span>
-                        </button>
-                      </form>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {settingsSubTab === 'catalogo' && (
+            {(
               <div className="space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <span className="text-xs font-bold text-slate-300">

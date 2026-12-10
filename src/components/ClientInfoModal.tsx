@@ -34,7 +34,6 @@ interface ClientInfoModalProps {
   onOpenInvite: () => void;
   onNavigateToWallet: () => void;
   onNavigateToProducts: () => void;
-  onOpenAssistant?: () => void;
   onOpenAdmin?: () => void;
 }
 
@@ -48,7 +47,6 @@ export const ClientInfoModal: React.FC<ClientInfoModalProps> = ({
   onOpenInvite,
   onNavigateToWallet,
   onNavigateToProducts,
-  onOpenAssistant,
   onOpenAdmin
 }) => {
   const [copiedId, setCopiedId] = useState(false);
@@ -342,32 +340,6 @@ export const ClientInfoModal: React.FC<ClientInfoModalProps> = ({
                 </div>
               </div>
               <span className="text-[11px] font-black text-[#38BDF8] shrink-0">Abrir Painel</span>
-            </button>
-          )}
-
-          {onOpenAssistant && (
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenAssistant();
-              }}
-              className="w-full p-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white border border-neutral-800 text-left transition-colors cursor-pointer flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-2.5">
-                <img
-                  src="/assets/aistudio/IMG_4183_faf19f06.jpeg"
-                  alt="Assistente Jeniffer"
-                  className="w-10 h-10 rounded-xl object-cover object-top shrink-0 border border-[#FF6A00]/70"
-                />
-                <div>
-                  <div className="font-bold text-xs text-white">Assistente Jeniffer</div>
-                  <p className="text-[11px] text-neutral-400 leading-tight">
-                    Gerente virtual para dúvidas, pedidos, carteira e encaminhamento ao Adm.
-                  </p>
-                </div>
-              </div>
-              <span className="text-[11px] font-bold text-[#FF6A00] shrink-0">Abrir Chat</span>
             </button>
           )}
 

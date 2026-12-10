@@ -10,9 +10,7 @@ import {
   DepositRequest,
   WithdrawalRequest,
   Notification,
-  Negotiation,
-  AssistantConversation,
-  AssistantMessage
+  Negotiation
 } from '../types';
 import {
   CURRENCIES,
@@ -195,7 +193,6 @@ let memoryDeposits: DepositRequest[] = [];
 let memoryWithdrawals: WithdrawalRequest[] = [];
 let memoryTransactions: Transaction[] = [];
 let memoryOrders: Order[] = [];
-let memoryAssistantConversations: AssistantConversation[] = [];
 let memoryReferrals: ReferralRecord[] = [];
 
 let currentUserRecord: User | null = null;
@@ -279,7 +276,6 @@ function clearUserScopedMemory(): void {
   memoryWithdrawals = [];
   memoryTransactions = [];
   memoryOrders = [];
-  memoryAssistantConversations = [];
   memoryReferrals = [];
   resaleOwnedMap.clear();
   ordersBuyerMap.clear();
@@ -669,22 +665,6 @@ function attachAdminListeners(uid: string, opts?: AdminRealtimeOptions): Unsubsc
 
   unsubs.push(
     onSnapshot(
-      collection(firestore, 'assistant_conversations'),
-      snap => {
-        const list: AssistantConversation[] = [];
-        snap.forEach(d => list.push(normalizeFirestoreDoc<AssistantConversation>(d.id, d.data())));
-        memoryAssistantConversations = list.sort(
-          (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
-        );
-        opts?.onCollectionSync?.('assistant_conversations');
-        dispatchDbChange();
-      },
-      err => handleErr('assistant_conversations', err)
-    )
-  );
-
-  unsubs.push(
-    onSnapshot(
       collection(firestore, 'referrals'),
       snap => {
         const list: ReferralRecord[] = [];
@@ -895,21 +875,6 @@ function attachClientListeners(uid: string): Unsubscribe[] {
         dispatchDbChange();
       },
       err => console.warn('Notifications snapshot note:', err)
-    )
-  );
-
-  unsubs.push(
-    onSnapshot(
-      query(collection(firestore, 'assistant_conversations'), where('userId', '==', uid)),
-      snap => {
-        const list: AssistantConversation[] = [];
-        snap.forEach(d => list.push(normalizeFirestoreDoc<AssistantConversation>(d.id, d.data())));
-        memoryAssistantConversations = list.sort(
-          (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
-        );
-        dispatchDbChange();
-      },
-      err => console.warn('Assistant snapshot note:', err)
     )
   );
 
@@ -1174,7 +1139,6 @@ export async function syncAdminCollectionsFromFirestore(): Promise<{
   orders: number;
   resale_listings: number;
   negotiations: number;
-  assistant_conversations: number;
   transactions: number;
   firestoreErrors: Array<{ collection: string; message: string; code?: string }>;
 }> {
@@ -1203,7 +1167,6 @@ export async function syncAdminCollectionsFromFirestore(): Promise<{
     negs,
     txs,
     notifs,
-    convs,
     refs,
     prods
   ] = await Promise.all([
@@ -1217,7 +1180,6 @@ export async function syncAdminCollectionsFromFirestore(): Promise<{
     safeFetch<Negotiation>('negotiations'),
     safeFetch<Transaction>('transactions'),
     safeFetch<Notification>('notifications'),
-    safeFetch<AssistantConversation>('assistant_conversations'),
     safeFetch<ReferralRecord>('referrals'),
     safeFetch<Product>('products')
   ]);
@@ -1257,11 +1219,6 @@ export async function syncAdminCollectionsFromFirestore(): Promise<{
   }
   if (txs) memoryTransactions = sortByCreatedAtDesc(txs);
   if (notifs) memoryNotifications = sortByCreatedAtDesc(notifs);
-  if (convs) {
-    memoryAssistantConversations = [...convs].sort(
-      (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
-    );
-  }
   if (refs) memoryReferrals = sortByCreatedAtDesc(refs);
   if (prods) memoryProducts = prods;
 
@@ -1274,7 +1231,6 @@ export async function syncAdminCollectionsFromFirestore(): Promise<{
     orders: memoryOrders.length,
     resale_listings: memoryResaleListings.length,
     negotiations: memoryNegotiations.length,
-    assistant_conversations: memoryAssistantConversations.length,
     transactions: memoryTransactions.length,
     firestoreErrors
   };
@@ -3853,7 +3809,7 @@ export function createNotification(
   title: string,
   message: string,
   type: 'venda' | 'compra' | 'negociacao' | 'sistema',
-  linkType?: 'produto' | 'negociacao' | 'carteira' | 'admin' | 'assistente',
+  linkType?: 'produto' | 'negociacao' | 'carteira' | 'admin',
   linkId?: string
 ): Notification {
   const newNotif: Notification = stripUndefined({
@@ -3945,247 +3901,6 @@ export function updateOrderStatus(orderId: string, status: OrderStatus): any {
   dispatchDbChange();
   updateDoc(doc(firestore, 'orders', orderId), { status, updatedAt: nowIso }).catch(() => {});
   return updated;
-}
-
-// ==========================================
-// ASSISTENTE JENIFFER & ADMIN SUPPORT CHAT
-// ==========================================
-export function getAllAssistantConversations(): AssistantConversation[] {
-  return [...memoryAssistantConversations];
-}
-
-export function getAssistantConversations(userId?: string): AssistantConversation[] {
-  if (!userId) return [...memoryAssistantConversations];
-  return memoryAssistantConversations.filter(c => c.userId === userId);
-}
-
-export function createAssistantConversation(
-  user: User,
-  title = 'Novo Atendimento'
-): AssistantConversation {
-  const nowIso = new Date().toISOString();
-  const convId = `conv_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-  const welcomeMsg: AssistantMessage = {
-    id: `jmsg_welcome_${Date.now()}`,
-    conversationId: convId,
-    sender: 'jeniffer',
-    senderName: 'Assistente Jeniffer',
-    text: `Olá, ${user.name}! Sou a **Assistente Jeniffer**, gerente virtual da BABA SHOPPING. Estou disponível 24/24h para responder às tuas dúvidas, consultar o teu saldo, depósitos, saques, compras e estado do teu BI em tempo real. Como posso ajudar hoje?`,
-    timestamp: nowIso
-  };
-  const conv: AssistantConversation = {
-    id: convId,
-    userId: user.id,
-    userName: user.name,
-    userPhone: user.phone || '',
-    userProvince: user.province || '',
-    title,
-    status: 'ativo',
-    messages: [welcomeMsg],
-    lastMessagePreview: welcomeMsg.text.slice(0, 90),
-    unreadByAdmin: false,
-    unreadByUser: false,
-    createdAt: nowIso,
-    updatedAt: nowIso
-  };
-
-  memoryAssistantConversations = [conv, ...memoryAssistantConversations];
-  dispatchDbChange();
-  writeDocToCloudFirestore('assistant_conversations', convId, conv, false).catch(() => {});
-  return conv;
-}
-
-export async function sendJenifferChatMessage(
-  conversationId: string,
-  userId: string,
-  message: string
-): Promise<{
-  ok: boolean;
-  conversation?: AssistantConversation;
-  reply?: AssistantMessage;
-  error?: string;
-}> {
-  const idToken = await getFirebaseIdToken();
-  if (!idToken) {
-    return {
-      ok: false,
-      error: 'Sessão Firebase expirada ou ausente. Inicia sessão novamente para falar com a Assistente Jeniffer.'
-    };
-  }
-
-  // Ensure the conversation document exists in Cloud Firestore before invoking the server endpoint
-  const localConv = memoryAssistantConversations.find(c => c.id === conversationId);
-  if (localConv) {
-    await writeDocToCloudFirestore('assistant_conversations', conversationId, localConv, true).catch(() => {});
-  }
-
-  const res = await fetch('/api/assistant/jeniffer/chat', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`
-    },
-    cache: 'no-store',
-    body: JSON.stringify({ conversationId, userId, message })
-  });
-
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.ok) {
-    return {
-      ok: false,
-      error: data?.error || 'Não foi possível comunicar com a Assistente Jeniffer.'
-    };
-  }
-
-  if (data.conversation) {
-    const idx = memoryAssistantConversations.findIndex(c => c.id === data.conversation.id);
-    if (idx !== -1) memoryAssistantConversations[idx] = data.conversation;
-    else memoryAssistantConversations = [data.conversation, ...memoryAssistantConversations];
-    dispatchDbChange();
-  }
-
-  return {
-    ok: true,
-    conversation: data.conversation,
-    reply: data.replyMessage
-  };
-}
-
-export async function escalateAssistantConversation(
-  conversationId: string,
-  userId: string,
-  reason: string
-): Promise<{ ok: boolean; conversation?: AssistantConversation; error?: string }> {
-  const idToken = await getFirebaseIdToken();
-  if (!idToken) {
-    return { ok: false, error: 'Sessão Firebase expirada. Inicia sessão novamente.' };
-  }
-
-  const localConv = memoryAssistantConversations.find(c => c.id === conversationId);
-  if (localConv) {
-    await writeDocToCloudFirestore('assistant_conversations', conversationId, localConv, true).catch(() => {});
-  }
-
-  const res = await fetch('/api/assistant/jeniffer/escalate', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`
-    },
-    cache: 'no-store',
-    body: JSON.stringify({ conversationId, userId, reason })
-  });
-
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.ok) {
-    return {
-      ok: false,
-      error: data?.error || 'Não foi possível encaminhar o atendimento ao Administrador.'
-    };
-  }
-
-  if (data.conversation) {
-    const idx = memoryAssistantConversations.findIndex(c => c.id === data.conversation.id);
-    if (idx !== -1) memoryAssistantConversations[idx] = data.conversation;
-    else memoryAssistantConversations = [data.conversation, ...memoryAssistantConversations];
-    dispatchDbChange();
-  }
-
-  return { ok: true, conversation: data.conversation };
-}
-
-export function adminReplyAssistantConversation(
-  conversationId: string,
-  adminUser: User,
-  text: string,
-  nextStatus?: AssistantConversation['status']
-): AssistantConversation {
-  assertAdminCaller();
-  const idx = memoryAssistantConversations.findIndex(c => c && c.id === conversationId);
-  if (idx === -1) throw new Error('Conversa de atendimento não encontrada.');
-  const existing = memoryAssistantConversations[idx];
-  const cleanText = String(text || '').trim();
-  if (!cleanText) throw new Error('Escreve uma mensagem para enviar ao cliente.');
-
-  const nowIso = new Date().toISOString();
-  const adminMsg: AssistantMessage = {
-    id: `jmsg_adm_${Date.now()}`,
-    conversationId,
-    sender: 'admin',
-    senderName: adminUser.name || 'Administrador BABA',
-    text: cleanText,
-    timestamp: nowIso
-  };
-
-  const updated: AssistantConversation = {
-    ...existing,
-    status: nextStatus || existing.status,
-    messages: [...(existing.messages || []), adminMsg],
-    lastMessagePreview: cleanText.slice(0, 90),
-    unreadByAdmin: false,
-    unreadByUser: true,
-    updatedAt: nowIso
-  };
-  memoryAssistantConversations[idx] = updated;
-
-  createNotification(
-    existing.userId,
-    'Resposta do Administrador no Suporte 💬',
-    `O Administrador respondeu ao teu atendimento: "${cleanText.slice(0, 90)}"`,
-    'sistema',
-    'assistente',
-    conversationId
-  );
-
-  dispatchDbChange();
-  writeDocToCloudFirestore('assistant_conversations', conversationId, updated, true).catch(() => {});
-  return updated;
-}
-
-export function adminUpdateAssistantStatus(
-  conversationId: string,
-  status: AssistantConversation['status']
-): AssistantConversation {
-  assertAdminCaller();
-  const idx = memoryAssistantConversations.findIndex(c => c && c.id === conversationId);
-  if (idx === -1) throw new Error('Conversa não encontrada.');
-  const nowIso = new Date().toISOString();
-  const updated: AssistantConversation = {
-    ...memoryAssistantConversations[idx],
-    status,
-    unreadByAdmin: false,
-    updatedAt: nowIso
-  };
-  memoryAssistantConversations[idx] = updated;
-  dispatchDbChange();
-  updateDoc(doc(firestore, 'assistant_conversations', conversationId), {
-    status,
-    unreadByAdmin: false,
-    updatedAt: nowIso
-  }).catch(() => {});
-  return updated;
-}
-
-export function markAssistantConversationRead(
-  conversationId: string,
-  viewer: 'user' | 'admin'
-): void {
-  const idx = memoryAssistantConversations.findIndex(c => c && c.id === conversationId);
-  if (idx === -1) return;
-  const existing = memoryAssistantConversations[idx];
-  const needsUpdate = viewer === 'admin' ? existing.unreadByAdmin : existing.unreadByUser;
-  if (!needsUpdate) return;
-  const updated: AssistantConversation = {
-    ...existing,
-    unreadByAdmin: viewer === 'admin' ? false : existing.unreadByAdmin,
-    unreadByUser: viewer === 'user' ? false : existing.unreadByUser
-  };
-  memoryAssistantConversations[idx] = updated;
-  dispatchDbChange();
-  updateDoc(
-    doc(firestore, 'assistant_conversations', conversationId),
-    viewer === 'admin' ? { unreadByAdmin: false } : { unreadByUser: false }
-  ).catch(() => {});
 }
 
 export {
