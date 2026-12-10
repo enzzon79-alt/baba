@@ -1336,6 +1336,34 @@ function assertAccountApproved(user: User): void {
   }
 }
 
+export function hasVerifiedBankAccount(u?: Partial<User> | null): boolean {
+  if (!u) return false;
+  if (isAdminUserRecord(u)) return true;
+  return Boolean(
+    u.bankLinkStatus === 'aprovada' &&
+      u.bankName &&
+      u.iban &&
+      u.accountHolder &&
+      u.idNumber &&
+      u.idCardFront &&
+      u.idCardBack
+  );
+}
+
+export function hasVerifiedIdentity(u?: Partial<User> | null): boolean {
+  if (!u) return false;
+  if (isAdminUserRecord(u)) return true;
+  if (u.bankLinkStatus === 'aprovada') return true;
+  return Boolean(
+    u.accountStatus === 'ativo' &&
+      u.idNumber &&
+      u.idCardFront &&
+      u.idCardBack &&
+      u.bankLinkStatus !== 'em_analise' &&
+      u.bankLinkStatus !== 'rejeitada'
+  );
+}
+
 export async function registerUser(
   name: string,
   email: string,
@@ -1343,10 +1371,10 @@ export async function registerUser(
   password: string,
   province: string,
   city: string,
-  idNumber: string,
-  birthDate: string,
-  idCardFront: string,
-  idCardBack: string,
+  idNumber = '',
+  birthDate = '',
+  idCardFront = '',
+  idCardBack = '',
   referredByCode?: string
 ): Promise<User> {
   const cleanName = String(name || '').trim();
@@ -1355,14 +1383,11 @@ export async function registerUser(
   const cleanPass = String(password || '').trim();
   const cleanBI = String(idNumber || '').trim().toUpperCase();
 
-  if (!cleanName || !cleanEmail || !cleanPhone || !cleanPass || !cleanBI) {
+  if (!cleanName || !cleanEmail || !cleanPhone || !cleanPass) {
     throw new Error('Preenche todos os campos obrigatórios para criar a conta.');
   }
   if (cleanPass.length < 6) {
     throw new Error('A palavra-passe deve conter pelo menos 6 caracteres.');
-  }
-  if (!idCardFront || !idCardBack) {
-    throw new Error('Anexa ambas as fotografias do Bilhete de Identidade (Frente e Verso).');
   }
 
   // Resolve optional referral code cleanly before signup
@@ -1377,7 +1402,7 @@ export async function registerUser(
     } catch {}
   }
 
-  // Check if phone or BI already registered via login_hints
+  // Check if phone (or optional BI) already registered via login_hints
   const phoneKey = normalizePhoneKey(cleanPhone);
   if (phoneKey) {
     const existingPhoneHint = await getDoc(doc(firestore, 'login_hints', phoneKey)).catch(() => null);
@@ -1410,10 +1435,11 @@ export async function registerUser(
       city,
       role: 'client',
       idNumber: cleanBI,
-      birthDate: birthDate || '1997-04-12',
-      accountStatus: 'em_processamento',
-      idCardFront,
-      idCardBack,
+      birthDate: birthDate || '',
+      accountStatus: 'ativo',
+      bankLinkStatus: 'nao_vinculada',
+      idCardFront: idCardFront || undefined,
+      idCardBack: idCardBack || undefined,
       referredBy: referrerId || undefined,
       referralRewardPaid: false,
       createdAt: nowIso
@@ -1439,7 +1465,7 @@ export async function registerUser(
       amount: 500,
       status: 'confirmada',
       reference: `WELCOME-${createdUid.slice(-6).toUpperCase()}`,
-      description: 'Bónus de Boas-Vindas BABA SHOPPING (Ativado após validação do BI)',
+      description: 'Bónus de Boas-Vindas BABA SHOPPING',
       paymentMethod: 'bonus_plataforma',
       createdAt: nowIso
     };
@@ -1447,18 +1473,19 @@ export async function registerUser(
     const userNotif: Notification = {
       id: `notif_reg_${Date.now()}_u`,
       recipientId: createdUid,
-      title: 'Registo Recebido — BI em Análise 📋',
-      message: 'Os teus dados e fotografias do BI foram enviados para o Painel do Administrador. Receberás confirmação assim que a conta for validada.',
+      title: 'Bem-vindo à BABA SHOPPING! 🎉',
+      message: 'A tua conta está ativa com +500 Kz de bónus! Quando quiseres levantar ganhos, vincula a tua conta bancária com o Bilhete de Identidade na Carteira.',
       type: 'sistema',
       read: false,
+      linkType: 'carteira',
       createdAt: nowIso
     };
 
     const adminNotif: Notification = {
       id: `notif_reg_${Date.now()}_adm`,
       recipientId: ADMIN_UID,
-      title: 'Novo Bilhete de Identidade para Validar 🪪',
-      message: `${cleanName} (${province}) submeteu o BI ${cleanBI} e aguarda validação no Painel Adm.`,
+      title: 'Novo Cliente Registado 👤',
+      message: `${cleanName} (${province}) criou conta na BABA SHOPPING.`,
       type: 'sistema',
       read: false,
       linkType: 'admin',
@@ -1484,7 +1511,7 @@ export async function registerUser(
               invitedUserId: createdUid,
               invitedName: cleanName,
               invitedProvince: province,
-              idNumber: cleanBI,
+              idNumber: cleanBI || 'A aguardar vínculo bancário',
               status: 'em_processamento',
               rewardPaid: false,
               rewardAmount: 1000,
@@ -1495,10 +1522,13 @@ export async function registerUser(
         : Promise.resolve()
     ]);
 
-    // Accounts start in 'em_processamento' — sign out until Admin approves BI
-    await signOut(auth).catch(() => {});
+    currentUserRecord = newUser;
+    memoryUsers = [newUser];
+    memoryWallets[createdUid] = initialWallet;
     clearUserScopedListeners();
-    clearUserScopedMemory();
+    activeScopedUid = createdUid;
+    userScopedUnsubscribes = attachClientListeners(createdUid);
+    dispatchDbChange();
     return newUser;
   } catch (err: any) {
     if (createdUid) {
@@ -1616,11 +1646,109 @@ export async function loginUser(identifier: string, password?: string): Promise<
 }
 
 // ==========================================
-// KYC VALIDATION & USER MANAGEMENT (ADMIN)
+// BANK ACCOUNT LINKING & KYC VALIDATION (ADMIN)
 // ==========================================
+export async function linkBankAccountWithIdentity(
+  userId: string,
+  bankName: string,
+  iban: string,
+  accountHolder: string,
+  idNumber: string,
+  idCardFront: string,
+  idCardBack: string
+): Promise<User> {
+  const cleanBank = String(bankName || '').trim();
+  const cleanIban = String(iban || '').trim().toUpperCase();
+  const cleanHolder = String(accountHolder || '').trim();
+  const cleanBI = String(idNumber || '').trim().toUpperCase();
+
+  if (!cleanBank) {
+    throw new Error('Seleciona o banco de destino em Angola.');
+  }
+  if (cleanIban.replace(/[^A-Z0-9]/g, '').length < 10) {
+    throw new Error('Insere um IBAN angolano válido (ex: AO06...).');
+  }
+  if (cleanHolder.length < 2) {
+    throw new Error('Insere o nome completo do titular da conta bancária.');
+  }
+  if (cleanBI.length < 6) {
+    throw new Error('Insere o número completo do teu Bilhete de Identidade (Nº do BI).');
+  }
+  if (!idCardFront || !idCardBack) {
+    throw new Error('Anexa ambas as fotografias do Bilhete de Identidade (Frente e Verso).');
+  }
+
+  const biKey = normalizeBiKey(cleanBI);
+  if (biKey) {
+    const existingBiHint = await getDoc(doc(firestore, 'login_hints', biKey)).catch(() => null);
+    if (existingBiHint && existingBiHint.exists()) {
+      const hintOwner = String(existingBiHint.data()?.userId || '');
+      if (hintOwner && hintOwner !== userId) {
+        throw new Error('Este Bilhete de Identidade já está vinculado a outra conta.');
+      }
+    }
+  }
+
+  const userSnap = await getDoc(doc(firestore, 'users', userId)).catch(() => null);
+  const memBase = memoryUsers.find(u => u.id === userId) || (currentUserRecord?.id === userId ? currentUserRecord : null);
+  const existing =
+    userSnap && userSnap.exists()
+      ? sanitizeUserForFirestore(normalizeFirestoreDoc<User>(userSnap.id, userSnap.data()))
+      : memBase;
+  if (!existing) {
+    throw new Error('Conta de utilizador não encontrada.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const updated: User = sanitizeUserForFirestore({
+    ...existing,
+    bankName: cleanBank,
+    iban: cleanIban,
+    accountHolder: cleanHolder,
+    idNumber: cleanBI,
+    idCardFront,
+    idCardBack,
+    bankLinkStatus: 'em_analise',
+    bankLinkedAt: nowIso,
+    bankRejectionReason: '',
+    updatedAt: nowIso
+  });
+
+  await persistDocToFirestoreStrict('users', userId, updated, true);
+  await publishLoginHints(updated);
+
+  const idx = memoryUsers.findIndex(u => u.id === userId);
+  if (idx !== -1) memoryUsers[idx] = updated;
+  else memoryUsers = [updated, ...memoryUsers];
+  if (currentUserRecord?.id === userId) currentUserRecord = updated;
+
+  createNotification(
+    userId,
+    'Conta Bancária & BI em Análise 🏦',
+    `Os dados do banco ${cleanBank} e o teu BI (${cleanBI}) foram enviados para o Administrador validar.`,
+    'sistema',
+    'carteira'
+  );
+  createNotification(
+    ADMIN_UID,
+    'Novo Vínculo Bancário & BI para Validar 🏦🪪',
+    `${updated.name} vinculou o IBAN (${cleanBank}) e submeteu o BI ${cleanBI} para validação.`,
+    'sistema',
+    'admin',
+    userId
+  );
+
+  dispatchDbChange();
+  return updated;
+}
+
 export function getPendingKYCUsers(): User[] {
   return memoryUsers.filter(
-    u => !isAdminUserRecord(u) && (u.accountStatus === 'em_processamento' || !u.accountStatus)
+    u =>
+      !isAdminUserRecord(u) &&
+      (u.accountStatus === 'em_processamento' ||
+        !u.accountStatus ||
+        u.bankLinkStatus === 'em_analise')
   );
 }
 
@@ -1630,12 +1758,17 @@ export function approveKYC(userId: string): User {
   if (idx === -1) throw new Error('Utilizador não encontrado.');
   const existing = memoryUsers[idx];
   const nowIso = new Date().toISOString();
+  const hasBankSubmission = Boolean(
+    existing.bankName || existing.iban || existing.bankLinkStatus === 'em_analise'
+  );
 
   const updated: User = sanitizeUserForFirestore({
     ...existing,
     accountStatus: 'ativo',
     rejectionReason: '',
-    verifiedAt: nowIso
+    ...(hasBankSubmission ? { bankLinkStatus: 'aprovada' as const, bankRejectionReason: '' } : {}),
+    verifiedAt: nowIso,
+    updatedAt: nowIso
   });
 
   if (existing.referredBy && !existing.referralRewardPaid) {
@@ -1659,19 +1792,24 @@ export function approveKYC(userId: string): User {
       amount: bonus,
       status: 'confirmada',
       reference: `REF-${userId.slice(-6).toUpperCase()}`,
-      description: `Bónus de Indicação (+1.000 Kz) pela validação do BI de ${existing.name}`,
+      description: `Bónus de Indicação (+1.000 Kz) pela validação de ${existing.name}`,
       paymentMethod: 'bonus_indicacao',
       createdAt: nowIso
     };
     memoryTransactions = [refTx, ...memoryTransactions];
     const refIdx = memoryReferrals.findIndex(r => r.invitedUserId === userId);
     if (refIdx !== -1) {
-      memoryReferrals[refIdx] = { ...memoryReferrals[refIdx], status: 'validado', rewardPaid: true };
+      memoryReferrals[refIdx] = {
+        ...memoryReferrals[refIdx],
+        idNumber: existing.idNumber || memoryReferrals[refIdx].idNumber,
+        status: 'validado',
+        rewardPaid: true
+      };
     }
     createNotification(
       inviterId,
       'Bónus de Convite Creditado (+1.000 Kz)! 🎁',
-      `O amigo ${existing.name} que convidaste teve o BI validado! Recebeste +1.000 Kz na tua carteira.`,
+      `O amigo ${existing.name} que convidaste teve a conta e o BI validados! Recebeste +1.000 Kz na tua carteira.`,
       'venda',
       'carteira'
     );
@@ -1680,7 +1818,7 @@ export function approveKYC(userId: string): User {
     writeDocToCloudFirestore(
       'referrals',
       userId,
-      { status: 'validado', rewardPaid: true },
+      { status: 'validado', rewardPaid: true, idNumber: existing.idNumber || '' },
       true
     ).catch(() => {});
   }
@@ -1688,8 +1826,10 @@ export function approveKYC(userId: string): User {
   memoryUsers[idx] = updated;
   createNotification(
     userId,
-    'Conta & Bilhete Validados! ✅',
-    'O teu Bilhete de Identidade foi aprovado pelo Administrador. A tua conta BABA SHOPPING está ativa!',
+    hasBankSubmission ? 'Conta Bancária & BI Aprovados! 🏦✅' : 'Conta & Bilhete Validados! ✅',
+    hasBankSubmission
+      ? 'A tua conta bancária e o teu Bilhete de Identidade foram aprovados pelo Administrador. Já podes solicitar levantamentos!'
+      : 'O teu Bilhete de Identidade foi aprovado pelo Administrador. A tua conta BABA SHOPPING está ativa!',
     'sistema',
     'carteira'
   );
@@ -1706,11 +1846,17 @@ export async function approveKYCAsync(userId: string): Promise<User> {
   }
   const existing = sanitizeUserForFirestore(normalizeFirestoreDoc<User>(userSnap.id, userSnap.data()));
   const nowIso = new Date().toISOString();
+  const hasBankSubmission = Boolean(
+    existing.bankName || existing.iban || existing.bankLinkStatus === 'em_analise'
+  );
+
   const updated: User = sanitizeUserForFirestore({
     ...existing,
     accountStatus: 'ativo',
     rejectionReason: '',
-    verifiedAt: nowIso
+    ...(hasBankSubmission ? { bankLinkStatus: 'aprovada' as const, bankRejectionReason: '' } : {}),
+    verifiedAt: nowIso,
+    updatedAt: nowIso
   });
 
   if (existing.referredBy && !existing.referralRewardPaid) {
@@ -1740,7 +1886,7 @@ export async function approveKYCAsync(userId: string): Promise<User> {
       amount: bonus,
       status: 'confirmada',
       reference: `REF-${userId.slice(-6).toUpperCase()}`,
-      description: `Bónus de Indicação (+1.000 Kz) pela validação do BI de ${existing.name}`,
+      description: `Bónus de Indicação (+1.000 Kz) pela validação de ${existing.name}`,
       paymentMethod: 'bonus_indicacao',
       createdAt: nowIso
     };
@@ -1748,14 +1894,14 @@ export async function approveKYCAsync(userId: string): Promise<User> {
     await persistDocToFirestoreStrict(
       'referrals',
       userId,
-      { status: 'validado', rewardPaid: true },
+      { status: 'validado', rewardPaid: true, idNumber: existing.idNumber || '' },
       true
     ).catch(() => {});
 
     createNotification(
       inviterId,
       'Bónus de Convite Creditado (+1.000 Kz)! 🎁',
-      `O amigo ${existing.name} que convidaste teve o BI validado! Recebeste +1.000 Kz na tua carteira.`,
+      `O amigo ${existing.name} que convidaste teve a conta e o BI validados! Recebeste +1.000 Kz na tua carteira.`,
       'venda',
       'carteira'
     );
@@ -1768,8 +1914,10 @@ export async function approveKYCAsync(userId: string): Promise<User> {
 
   createNotification(
     userId,
-    'Conta & Bilhete Validados! ✅',
-    'O teu Bilhete de Identidade foi aprovado pelo Administrador. A tua conta BABA SHOPPING está ativa!',
+    hasBankSubmission ? 'Conta Bancária & BI Aprovados! 🏦✅' : 'Conta & Bilhete Validados! ✅',
+    hasBankSubmission
+      ? 'A tua conta bancária e o teu Bilhete de Identidade foram aprovados pelo Administrador. Já podes solicitar levantamentos!'
+      : 'O teu Bilhete de Identidade foi aprovado pelo Administrador. A tua conta BABA SHOPPING está ativa!',
     'sistema',
     'carteira'
   );
@@ -1782,21 +1930,41 @@ export function rejectKYC(userId: string, reason: string): User {
   const cleanReason = (reason || '').trim() || 'Documento ilegível ou inválido.';
   const idx = memoryUsers.findIndex(u => u.id === userId);
   if (idx === -1) throw new Error('Utilizador não encontrado.');
-  const updated: User = sanitizeUserForFirestore({
-    ...memoryUsers[idx],
-    accountStatus: 'rejeitado',
-    rejectionReason: cleanReason
-  });
+  const existing = memoryUsers[idx];
+  const isBankOnlyRejection =
+    existing.accountStatus === 'ativo' && existing.bankLinkStatus === 'em_analise';
+  const nowIso = new Date().toISOString();
+
+  const updated: User = sanitizeUserForFirestore(
+    isBankOnlyRejection
+      ? {
+          ...existing,
+          bankLinkStatus: 'rejeitada',
+          bankRejectionReason: cleanReason,
+          updatedAt: nowIso
+        }
+      : {
+          ...existing,
+          accountStatus: 'rejeitado',
+          rejectionReason: cleanReason,
+          updatedAt: nowIso
+        }
+  );
   memoryUsers[idx] = updated;
   createNotification(
     userId,
-    'Validação de BI Recusada ❌',
-    `O teu Bilhete de Identidade não foi aceite. Motivo: ${cleanReason}`,
-    'sistema'
+    isBankOnlyRejection ? 'Vínculo Bancário & BI Recusados ❌' : 'Validação de BI Recusada ❌',
+    isBankOnlyRejection
+      ? `O vínculo da tua conta bancária e Bilhete de Identidade não foi aceite. Motivo: ${cleanReason}`
+      : `O teu Bilhete de Identidade não foi aceite. Motivo: ${cleanReason}`,
+    'sistema',
+    isBankOnlyRejection ? 'carteira' : undefined
   );
   dispatchDbChange();
   writeDocToCloudFirestore('users', userId, updated, true).catch(() => {});
-  writeDocToCloudFirestore('referrals', userId, { status: 'rejeitado' }, true).catch(() => {});
+  if (!isBankOnlyRejection) {
+    writeDocToCloudFirestore('referrals', userId, { status: 'rejeitado' }, true).catch(() => {});
+  }
   return updated;
 }
 
@@ -1806,20 +1974,39 @@ export async function rejectKYCAsync(userId: string, reason: string): Promise<Us
   const userSnap = await getDoc(doc(firestore, 'users', userId));
   if (!userSnap.exists()) throw new Error('Utilizador não encontrado no Cloud Firestore.');
   const existing = sanitizeUserForFirestore(normalizeFirestoreDoc<User>(userSnap.id, userSnap.data()));
-  const updated: User = sanitizeUserForFirestore({
-    ...existing,
-    accountStatus: 'rejeitado',
-    rejectionReason: cleanReason
-  });
+  const isBankOnlyRejection =
+    existing.accountStatus === 'ativo' && existing.bankLinkStatus === 'em_analise';
+  const nowIso = new Date().toISOString();
+
+  const updated: User = sanitizeUserForFirestore(
+    isBankOnlyRejection
+      ? {
+          ...existing,
+          bankLinkStatus: 'rejeitada',
+          bankRejectionReason: cleanReason,
+          updatedAt: nowIso
+        }
+      : {
+          ...existing,
+          accountStatus: 'rejeitado',
+          rejectionReason: cleanReason,
+          updatedAt: nowIso
+        }
+  );
   await persistDocToFirestoreStrict('users', userId, updated, true);
-  await persistDocToFirestoreStrict('referrals', userId, { status: 'rejeitado' }, true).catch(() => {});
+  if (!isBankOnlyRejection) {
+    await persistDocToFirestoreStrict('referrals', userId, { status: 'rejeitado' }, true).catch(() => {});
+  }
   const idx = memoryUsers.findIndex(u => u.id === userId);
   if (idx !== -1) memoryUsers[idx] = updated;
   createNotification(
     userId,
-    'Validação de BI Recusada ❌',
-    `O teu Bilhete de Identidade não foi aceite. Motivo: ${cleanReason}`,
-    'sistema'
+    isBankOnlyRejection ? 'Vínculo Bancário & BI Recusados ❌' : 'Validação de BI Recusada ❌',
+    isBankOnlyRejection
+      ? `O vínculo da tua conta bancária e Bilhete de Identidade não foi aceite. Motivo: ${cleanReason}`
+      : `O teu Bilhete de Identidade não foi aceite. Motivo: ${cleanReason}`,
+    'sistema',
+    isBankOnlyRejection ? 'carteira' : undefined
   );
   dispatchDbChange();
   return updated;
@@ -2283,11 +2470,21 @@ export function requestWithdrawal(
   bankName: string,
   accountHolder?: string
 ): WithdrawalRequest {
+  const user = memoryUsers.find(u => u.id === userId) || (currentUserRecord?.id === userId ? currentUserRecord : null);
+  if (!user || !isAdminUserRecord(user)) {
+    if (user?.bankLinkStatus === 'em_analise') {
+      throw new Error('A tua conta bancária e Bilhete de Identidade estão em análise pelo Administrador.');
+    }
+    if (!hasVerifiedBankAccount(user)) {
+      throw new Error('Para efetuar levantamentos, vincula primeiro a tua conta bancária com o teu Bilhete de Identidade na Carteira.');
+    }
+  }
+
   const numericAmount = Number(amount);
   if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
     throw new Error('Por favor, insere um valor de levantamento superior a 0 Kz.');
   }
-  const cleanIban = String(iban || '').trim();
+  const cleanIban = String(iban || user?.iban || '').trim();
   if (cleanIban.length < 5) {
     throw new Error('Por favor, insere um IBAN angolano válido.');
   }
@@ -2296,7 +2493,6 @@ export function requestWithdrawal(
     throw new Error(`Saldo disponível insuficiente. Podes levantar até ${formatMoney(spendable)}.`);
   }
 
-  const user = memoryUsers.find(u => u.id === userId) || (currentUserRecord?.id === userId ? currentUserRecord : null);
   const nowIso = new Date().toISOString();
   const wthId = `wth_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
@@ -2305,9 +2501,10 @@ export function requestWithdrawal(
     userId,
     userName: user?.name || 'Cliente BABA',
     amount: numericAmount,
-    bankName: String(bankName || 'Banco Angolano').trim(),
+    bankName: String(bankName || user?.bankName || 'Banco Angolano').trim(),
     iban: cleanIban,
-    accountHolder: String(accountHolder || user?.name || 'Titular').trim(),
+    accountHolder: String(accountHolder || user?.accountHolder || user?.name || 'Titular').trim(),
+    idNumber: user?.idNumber || undefined,
     status: 'pendente',
     createdAt: nowIso
   };

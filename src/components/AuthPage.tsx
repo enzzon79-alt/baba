@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Lock,
   User,
@@ -15,25 +15,15 @@ import {
   UserPlus,
   LogIn,
   Store,
-  Upload,
-  FileText,
-  Clock,
   Check,
-  ChevronRight,
-  TrendingUp,
-  Package,
-  Layers,
-  Award,
   RefreshCw,
   Gift
 } from 'lucide-react';
 import { User as UserType } from '../types';
 import {
   registerUser,
-  loginUser,
-  formatKz
+  loginUser
 } from '../services/db';
-import { compressImageToDataUrl } from '../utils/image';
 
 interface AuthPageProps {
   onLoginSuccess: (user: UserType) => void;
@@ -67,16 +57,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onCancel,
   initialMode = 'presentation'
 }) => {
-  // Passos do funil solicitado:
+  // Passos do funil:
   // 1. 'presentation' (Apresentação de como funciona a plataforma)
-  // 2. 'register_form' (Preencher nome completo, Gmail, número de telefone e selecionar a província)
-  // 3. 'processing_data' (Processamento dos dados)
-  // 4. 'identity_verification' (Abrir página de verificação de identidade e carregar fotografia frente e verso)
-  // 5. 'waiting_approval' (Conta pendente — aguarda validação do BI e aceitação pelo Administrador)
-  // 6. 'login' (Acesso para utilizadores já aprovados ou Administrador)
+  // 2. 'register_form' (Preencher nome completo, Gmail, número de telefone, província e palavra-passe — sem BI)
+  // 3. 'processing_data' (Criação da conta e entrada imediata na plataforma)
+  // 4. 'login' (Acesso para utilizadores já registados ou Administrador)
   const [step, setStep] = useState<
-    'presentation' | 'register_form' | 'processing_data' | 'identity_verification' | 'waiting_approval' | 'login'
-  >(initialMode === 'login' ? 'login' : 'presentation');
+    'presentation' | 'register_form' | 'processing_data' | 'login'
+  >(initialMode === 'login' ? 'login' : initialMode === 'register' ? 'register_form' : 'presentation');
   const [activePresPhoto, setActivePresPhoto] = useState(0);
 
   const presentationPhotos = [
@@ -118,7 +106,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
   ];
 
-  // Form State - Dados Cadastrais
+  // Form State - Dados Cadastrais (sem BI na criação da conta)
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('+244 9');
@@ -128,13 +116,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPass, setShowRegPass] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
-
-  // Form State - Verificação do Bilhete de Identidade (BI)
-  const [regIdNumber, setRegIdNumber] = useState('');
-  const [frontDoc, setFrontDoc] = useState('');
-  const [backDoc, setBackDoc] = useState('');
-  const [biError, setBiError] = useState<string | null>(null);
-  const [isCompressingDoc, setIsCompressingDoc] = useState<'front' | 'back' | null>(null);
   const [regReferralCode, setRegReferralCode] = useState<string>(() => {
     try {
       if (typeof window !== 'undefined') {
@@ -150,9 +131,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     return '';
   });
 
-  // Processed registered user state
-  const [registeredUser, setRegisteredUser] = useState<UserType | null>(null);
-
   // Login form state (strictly empty by default — requires existing account + password)
   const [loginIdentifier, setLoginIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -161,50 +139,62 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [processingProgress, setProcessingProgress] = useState(0);
+  const registrationStartedRef = useRef(false);
 
-  // Effect para simular barra de progresso no "Processamento dos dados"
+  // Effect para executar a criação real da conta no Firebase enquanto mostra o progresso
   useEffect(() => {
-    if (step === 'processing_data') {
-      setProcessingProgress(15);
-      const t1 = setTimeout(() => setProcessingProgress(45), 400);
-      const t2 = setTimeout(() => setProcessingProgress(80), 900);
-      const t3 = setTimeout(() => {
-        setProcessingProgress(100);
-        setTimeout(() => {
-          setStep('identity_verification');
-        }, 500);
-      }, 1500);
-
-      return () => {
-        clearTimeout(t1);
-        clearTimeout(t2);
-        clearTimeout(t3);
-      };
-    }
-  }, [step]);
-
-  // Upload de ficheiros de imagem do BI com compressão automática (< 150KB) para garantir envio ao Painel Adm
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, side: 'front' | 'back') => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 15 * 1024 * 1024) {
-      setBiError('A imagem deve ter no máximo 15MB.');
+    if (step !== 'processing_data') {
+      registrationStartedRef.current = false;
       return;
     }
-    setBiError(null);
-    setIsCompressingDoc(side);
-    try {
-      const compactDataUrl = await compressImageToDataUrl(file);
-      if (side === 'front') setFrontDoc(compactDataUrl);
-      else setBackDoc(compactDataUrl);
-    } catch (err: any) {
-      setBiError(err?.message || 'Não foi possível processar a fotografia do BI.');
-    } finally {
-      setIsCompressingDoc(null);
-    }
-  };
+    if (registrationStartedRef.current) return;
+    registrationStartedRef.current = true;
 
-  // 1. Clicar em concluir dados cadastrais -> Processamento dos dados
+    let cancelled = false;
+    setProcessingProgress(25);
+    const t1 = setTimeout(() => {
+      if (!cancelled) setProcessingProgress(60);
+    }, 350);
+
+    (async () => {
+      try {
+        const createdUser = await registerUser(
+          regName.trim(),
+          regEmail.trim(),
+          regPhone.trim(),
+          regPassword,
+          regProvince,
+          regCity.trim() || regProvince,
+          '',
+          '',
+          '',
+          '',
+          regReferralCode.trim().toUpperCase() || undefined
+        );
+        if (cancelled) return;
+        try {
+          localStorage.removeItem('baba_ref_code');
+        } catch {}
+        setProcessingProgress(100);
+        setTimeout(() => {
+          if (!cancelled) {
+            onLoginSuccess(createdUser);
+          }
+        }, 450);
+      } catch (err: any) {
+        if (cancelled) return;
+        setRegError(err?.message || 'Não foi possível criar a tua conta. Tenta novamente.');
+        setStep('register_form');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(t1);
+    };
+  }, [step]);
+
+  // 1. Clicar em concluir dados cadastrais -> Processamento dos dados e entrada direta
   const handleCompleteCadastralData = (e: React.FormEvent) => {
     e.preventDefault();
     setRegError(null);
@@ -238,60 +228,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       return;
     }
 
-    // Avança para: Processamento dos dados
     setStep('processing_data');
   };
 
-  // 2. Enviar para verificação de identidade
-  const handleSubmitForVerification = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBiError(null);
-
-    const idNum = regIdNumber.trim().toUpperCase();
-    if (!idNum || idNum.length < 6) {
-      setBiError('Por favor insere o número completo do teu Bilhete de Identidade (Nº do BI).');
-      return;
-    }
-
-    if (!frontDoc || !backDoc) {
-      setBiError('Por favor carrega ambas as fotografias do Bilhete de Identidade (Frente e Verso) antes de enviar.');
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      // Regista o utilizador no Firebase e na base de dados com estado em_processamento (em revisão)
-      const newUser = await registerUser(
-        regName.trim(),
-        regEmail.trim(),
-        regPhone.trim(),
-        regPassword,
-        regProvince,
-        regCity.trim() || regProvince,
-        idNum,
-        '1997-04-12',
-        frontDoc,
-        backDoc,
-        regReferralCode.trim().toUpperCase() || undefined
-      );
-
-      // Marca o estado como em processo / revisão até o Administrador validar e aceitar
-      newUser.accountStatus = 'em_processamento';
-      setRegisteredUser(newUser);
-      try {
-        localStorage.removeItem('baba_ref_code');
-      } catch {}
-
-      // Avança para: Aguardar aprovação pelo Administrador
-      setStep('waiting_approval');
-    } catch (err: any) {
-      setBiError(err.message || 'Erro ao submeter os documentos para verificação.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  // 5. Iniciar sessão (requer conta existente + palavra-passe válida)
+  // Iniciar sessão (requer conta existente + palavra-passe válida)
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
@@ -400,7 +340,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               </p>
             </div>
 
-            {/* Galeria Visual Oficial das Lojas BABA SHOPPING (Todas as 6 Fotografias na Apresentação) */}
+            {/* Galeria Visual Oficial das Lojas BABA SHOPPING */}
             <div className="px-5 sm:px-8 pt-6 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-black uppercase tracking-wider text-[#FF6A00] flex items-center gap-1.5">
@@ -467,7 +407,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             {/* Os 3 Pilares de Funcionamento */}
             <div className="p-6 sm:p-8 space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* Pilar 1 */}
                 <div className="p-4 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-2 hover:border-[#FF6A00]/50 transition-colors">
                   <div className="w-10 h-10 rounded-xl bg-orange-100 text-[#FF6A00] flex items-center justify-center font-black text-base shadow-xs">
                     1
@@ -480,7 +419,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   </p>
                 </div>
 
-                {/* Pilar 2 */}
                 <div className="p-4 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-2 hover:border-[#FF6A00]/50 transition-colors">
                   <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center font-black text-base shadow-xs">
                     2
@@ -493,7 +431,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   </p>
                 </div>
 
-                {/* Pilar 3 */}
                 <div className="p-4 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-2 hover:border-[#FF6A00]/50 transition-colors">
                   <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center font-black text-base shadow-xs">
                     3
@@ -518,7 +455,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       Bónus Inicial de Boas-Vindas de 500,00 Kz
                     </h4>
                     <p className="text-xs text-neutral-600">
-                      Creditado automaticamente na tua carteira digital após a aprovação da conta.
+                      Creditado automaticamente na tua carteira digital assim que criares a tua conta.
                     </p>
                   </div>
                 </div>
@@ -553,15 +490,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         )}
 
         {/* ======================================================== */}
-        {/* PASSO 2: CRIAR CONTA (FORMULÁRIO DE DADOS CADASTRAIS) */}
+        {/* PASSO 2: CRIAR CONTA (DADOS CADASTRAIS — SEM BI) */}
         {/* ======================================================== */}
         {step === 'register_form' && (
           <div className="bg-white rounded-3xl shadow-xl border border-neutral-200 overflow-hidden animate-fadeIn">
-            {/* Header com indicador de progresso */}
             <div className="bg-neutral-900 text-white p-5 border-b border-neutral-800 flex items-center justify-between">
               <div>
                 <span className="text-[10px] font-black uppercase tracking-wider text-amber-400">
-                  Passo 1 de 4 • Cadastro
+                  Registo Rápido • Sem Bilhete
                 </span>
                 <h2 className="text-lg font-black text-white leading-tight">
                   Preenche os teus Dados Pessoais
@@ -750,14 +686,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </div>
               </div>
 
-              {/* Botão Clicar em Concluir */}
-              <div className="pt-3">
+              {/* Nota informativa sobre BI na vinculação bancária */}
+              <div className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200 text-[11px] text-blue-900 flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Sem necessidade de Bilhete agora:</strong> Podes criar a tua conta e começar já! O Bilhete de Identidade só será pedido na Carteira quando vinculares a tua conta bancária para recebimentos.
+                </span>
+              </div>
+
+              {/* Botão Criar Conta */}
+              <div className="pt-2">
                 <button
                   type="submit"
                   className="w-full py-4 px-6 bg-gradient-to-r from-[#FF6A00] to-[#FF5000] hover:from-[#FF5000] hover:to-[#E03A00] text-white font-black text-base rounded-2xl shadow-xl shadow-orange-500/25 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-98"
                 >
                   <Check className="w-5 h-5" />
-                  <span>Concluir Dados Cadastrais</span>
+                  <span>Concluir e Entrar na Plataforma</span>
                   <ArrowRight className="w-5 h-5" />
                 </button>
               </div>
@@ -766,7 +710,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         )}
 
         {/* ======================================================== */}
-        {/* PASSO 3: PROCESSAMENTO DOS DADOS */}
+        {/* PASSO 3: PROCESSAMENTO DOS DADOS & ENTRADA IMEDIATA */}
         {/* ======================================================== */}
         {step === 'processing_data' && (
           <div className="bg-white rounded-3xl shadow-xl border border-neutral-200 p-8 sm:p-12 text-center space-y-6 animate-fadeIn">
@@ -779,10 +723,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 Processamento Seguro dos Dados
               </span>
               <h2 className="text-2xl font-black text-neutral-900 tracking-tight">
-                A processar os teus dados cadastrais...
+                A criar a tua conta BABA SHOPPING...
               </h2>
               <p className="text-xs sm:text-sm text-neutral-500 max-w-md mx-auto">
-                Estamos a registar e encriptar os dados de <strong>{regName}</strong> com proteção comercial BABA Trade Assurance.
+                Estamos a ativar a conta e carteira de <strong>{regName}</strong> com proteção comercial BABA Trade Assurance.
               </p>
             </div>
 
@@ -795,7 +739,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 />
               </div>
               <div className="flex justify-between text-[11px] font-bold text-neutral-400">
-                <span>Validação cadastral</span>
+                <span>Ativação imediata</span>
                 <span>{processingProgress}%</span>
               </div>
             </div>
@@ -810,276 +754,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>Conta Gmail ({regEmail}) configurada</span>
               </div>
-              <div className="flex items-center gap-2 text-amber-700 font-bold">
-                <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>A preparar página de verificação de identidade...</span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ======================================================== */}
-        {/* PASSO 4: ABRIR PÁGINA DE VERIFICAÇÃO DE IDENTIDADE */}
-        {/* ======================================================== */}
-        {step === 'identity_verification' && (
-          <div className="bg-white rounded-3xl shadow-xl border border-neutral-200 overflow-hidden animate-fadeIn">
-            {/* Header com indicador */}
-            <div className="bg-neutral-900 text-white p-5 border-b border-neutral-800 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-amber-400">
-                  Passo 2 de 4 • Documentação
-                </span>
-                <h2 className="text-lg font-black text-white leading-tight">
-                  Página de Verificação de Identidade
-                </h2>
-              </div>
-              <div className="px-2.5 py-1 rounded-full bg-amber-400/20 text-amber-300 text-[10px] font-bold border border-amber-400/40">
-                Bilhete de Identidade
-              </div>
-            </div>
-
-            <form onSubmit={handleSubmitForVerification} className="p-6 sm:p-8 space-y-5">
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1">
-                <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
-                  <ShieldCheck className="w-4 h-4 text-amber-700" />
-                  <span>Verificação Obrigatória em Angola:</span>
-                </div>
-                <p className="text-[11px] text-amber-800 leading-relaxed">
-                  Para comprar mercadoria por atacado e receber liquidações na carteira, carrega a fotografia da <strong>Frente</strong> e do <strong>Verso</strong> do teu Bilhete de Identidade Nacional.
-                </p>
-              </div>
-
-              {biError && (
-                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center gap-2 font-semibold">
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                  <span>{biError}</span>
-                </div>
-              )}
-
-              {/* Número do Bilhete de Identidade */}
-              <div>
-                <label className="text-xs font-bold text-neutral-800 block mb-1">
-                  Número do Bilhete de Identidade (Nº do BI): *
-                </label>
-                <div className="relative">
-                  <FileText className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={regIdNumber}
-                    onChange={e => setRegIdNumber(e.target.value.toUpperCase())}
-                    placeholder="Ex: 009847123LA042"
-                    required
-                    className="w-full pl-10 pr-3.5 py-3 bg-neutral-50 border border-neutral-300 rounded-xl text-xs sm:text-sm text-neutral-900 font-mono tracking-wider focus:outline-none focus:ring-2 focus:ring-[#FF6A00] uppercase"
-                  />
-                </div>
-              </div>
-
-              {/* Carregar Fotografia da Frente e do Verso do BI */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-neutral-900">
-                    Fotografias do Documento (Frente e Verso): *
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Foto Frente */}
-                  <div>
-                    <span className="text-[11px] font-bold text-neutral-700 block mb-1">
-                      1. Foto da Frente do BI:
-                    </span>
-                    {frontDoc ? (
-                      <div className="relative rounded-2xl border-2 border-emerald-400 bg-emerald-50/30 p-2 text-center group">
-                        <img
-                          src={frontDoc}
-                          alt="Frente do BI"
-                          className="w-full h-32 object-cover rounded-xl"
-                        />
-                        <div className="mt-2 flex items-center justify-between text-xs px-1">
-                          <span className="text-emerald-800 font-bold flex items-center gap-1">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                            Frente Anexada
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setFrontDoc('')}
-                            className="text-red-600 hover:text-red-800 font-bold text-xs cursor-pointer"
-                          >
-                            Substituir
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <label className="border-2 border-dashed border-neutral-300 hover:border-[#FF6A00] rounded-2xl p-4 text-center hover:bg-orange-50/40 cursor-pointer block transition-colors h-36 flex flex-col items-center justify-center">
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={e => handleFileUpload(e, 'front')}
-                          className="hidden"
-                        />
-                        <Upload className="w-6 h-6 mb-1 text-neutral-400" />
-                        <span className="text-xs font-black text-neutral-800 block">
-                          {isCompressingDoc === 'front' ? 'A processar foto...' : 'Carregar Foto Frente'}
-                        </span>
-                        <span className="text-[10px] text-neutral-400 block mt-0.5">
-                          Tirar foto ou escolher ficheiro
-                        </span>
-                      </label>
-                    )}
-                  </div>
-
-                  {/* Foto Verso */}
-                  <div>
-                    <span className="text-[11px] font-bold text-neutral-700 block mb-1">
-                      2. Foto do Verso do BI:
-                    </span>
-                    {backDoc ? (
-                      <div className="relative rounded-2xl border-2 border-emerald-400 bg-emerald-50/30 p-2 text-center group">
-                        <img
-                          src={backDoc}
-                          alt="Verso do BI"
-                          className="w-full h-32 object-cover rounded-xl"
-                        />
-                        <div className="mt-2 flex items-center justify-between text-xs px-1">
-                          <span className="text-emerald-800 font-bold flex items-center gap-1">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                            Verso Anexado
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setBackDoc('')}
-                            className="text-red-600 hover:text-red-800 font-bold text-xs cursor-pointer"
-                          >
-                            Substituir
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <label className="border-2 border-dashed border-neutral-300 hover:border-[#FF6A00] rounded-2xl p-4 text-center hover:bg-orange-50/40 cursor-pointer block transition-colors h-36 flex flex-col items-center justify-center">
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={e => handleFileUpload(e, 'back')}
-                          className="hidden"
-                        />
-                        <Upload className="w-6 h-6 mb-1 text-neutral-400" />
-                        <span className="text-xs font-black text-neutral-800 block">
-                          {isCompressingDoc === 'back' ? 'A processar foto...' : 'Carregar Foto Verso'}
-                        </span>
-                        <span className="text-[10px] text-neutral-400 block mt-0.5">
-                          Tirar foto ou escolher ficheiro
-                        </span>
-                      </label>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Botão Enviar para Verificação */}
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={isSubmitting || isCompressingDoc !== null}
-                  className="w-full py-4 px-6 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-base rounded-2xl shadow-xl shadow-emerald-600/25 transition-all flex items-center justify-center gap-2.5 cursor-pointer active:scale-98 disabled:opacity-50"
-                >
-                  <ShieldCheck className="w-5 h-5" />
-                  <span>{isSubmitting ? 'A enviar documentos para o Adm...' : 'Enviar para Verificação'}</span>
-                  <ArrowRight className="w-5 h-5" />
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* ======================================================== */}
-        {/* PASSO 5: AGUARDAR APROVAÇÃO */}
-        {/* ======================================================== */}
-        {step === 'waiting_approval' && (
-          <div className="bg-white rounded-3xl shadow-xl border border-neutral-200 overflow-hidden animate-fadeIn">
-            {/* Header */}
-            <div className="bg-gradient-to-r from-neutral-900 via-neutral-950 to-neutral-900 text-white p-6 text-center space-y-2">
-              <div className="w-16 h-16 rounded-full bg-amber-400/20 text-amber-400 border-2 border-amber-400/50 flex items-center justify-center mx-auto animate-pulse">
-                <Clock className="w-8 h-8 stroke-[2.5]" />
-              </div>
-              <span className="text-xs font-black uppercase tracking-wider text-amber-400 block">
-                Passo 3 de 4 • Análise Pericial
-              </span>
-              <h2 className="text-2xl font-black text-white tracking-tight">
-                Aguardar Aprovação do Administrador
-              </h2>
-              <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
-                O teu Bilhete de Identidade e dados cadastrais foram enviados com sucesso. O Administrador da BABA SHOPPING está a analisar a conformidade legal do teu processo.
-              </p>
-            </div>
-
-            <div className="p-6 sm:p-8 space-y-6">
-              {/* Resumo do Processo Submetido */}
-              <div className="p-4 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-3 text-xs">
-                <div className="flex items-center justify-between pb-2 border-b border-neutral-200">
-                  <span className="text-neutral-500 font-semibold">Estado do Processo:</span>
-                  <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 font-black text-xs border border-amber-300 flex items-center gap-1.5 animate-pulse">
-                    <Clock className="w-3.5 h-3.5 text-amber-700" />
-                    EM ANÁLISE PELO ADMINISTRADOR
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <span className="text-[10px] text-neutral-400 uppercase font-bold block">Nome:</span>
-                    <strong className="text-neutral-900">{regName || 'Domingos Sebastião'}</strong>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-neutral-400 uppercase font-bold block">Nº do BI:</span>
-                    <strong className="text-[#FF6A00] font-mono">{regIdNumber}</strong>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-neutral-400 uppercase font-bold block">Província:</span>
-                    <strong className="text-neutral-900">{regProvince}</strong>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-neutral-400 uppercase font-bold block">Telefone:</span>
-                    <strong className="text-neutral-900">{regPhone}</strong>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-neutral-200 flex items-center justify-between text-[11px] text-neutral-500">
-                  <span>Fotografias Frente e Verso anexadas:</span>
-                  <span className="font-bold text-emerald-700">✓ Recebidas no Sistema</span>
-                </div>
-              </div>
-
-              {/* Aviso de Revisão Obrigatória pelo Administrador */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 space-y-3">
-                <div className="flex items-center gap-2 text-amber-900 font-black text-xs sm:text-sm">
-                  <ShieldCheck className="w-5 h-5 text-amber-700 shrink-0" />
-                  <span>A sua conta encontra-se em revisão</span>
-                </div>
-                <p className="text-xs text-amber-900/90 leading-relaxed">
-                  Os teus dados pessoais e as fotografias do Bilhete de Identidade (<strong>{regIdNumber}</strong>) foram enviados para análise do Administrador.
-                  Enquanto o Administrador não validar o teu bilhete e aceitar a conta, não será possível entrar na plataforma.
-                </p>
-                <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLoginIdentifier(regPhone.trim() || regEmail.trim());
-                      setLoginPassword('');
-                      setLoginError(null);
-                      setStep('login');
-                    }}
-                    className="flex-1 py-3 px-4 bg-gradient-to-r from-[#FF6A00] to-[#FF5000] hover:from-[#FF5000] hover:to-[#E03A00] text-white font-black text-xs sm:text-sm rounded-xl shadow-md shadow-orange-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <LogIn className="w-4 h-4" />
-                    <span>Ir para Iniciar Sessão (Login)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStep('presentation')}
-                    className="py-3 px-4 bg-white hover:bg-neutral-100 text-neutral-700 border border-neutral-300 font-bold text-xs sm:text-sm rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <span>Voltar ao Início</span>
-                  </button>
-                </div>
+              <div className="flex items-center gap-2 text-emerald-700 font-bold">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>A ativar carteira com +500 Kz de bónus...</span>
               </div>
             </div>
           </div>

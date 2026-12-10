@@ -258,7 +258,10 @@ import {
   markOnboardingCompleted,
   isAdminUserRecord,
   isAuthReady,
-  subscribeAuthReady
+  subscribeAuthReady,
+  linkBankAccountWithIdentity,
+  hasVerifiedBankAccount,
+  hasVerifiedIdentity
 } from './services/db';
 import { compressImageToDataUrl, readReceiptFileToDataUrl, copyTextToClipboard } from './utils/image';
 
@@ -2151,11 +2154,104 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
     i('withdraw');
   };
 
-  let [S,C]=(0,_.useState)('Banco Angolano de Investimentos (BAI)');
-  let [w,T]=(0,_.useState)('AO06.0040.0000.1234.5678.9012.3');
-  let [E,D]=(0,_.useState)(t.name);
+  let isBankVerified = hasVerifiedBankAccount(t);
+  let isBankPending = t?.bankLinkStatus === 'em_analise';
+  let isBankRejected = t?.bankLinkStatus === 'rejeitada';
+  let isAdminAccount = isAdminUserRecord(t);
+
+  let [S,C]=(0,_.useState)(t?.bankName || 'Banco Angolano de Investimentos (BAI)');
+  let [w,T]=(0,_.useState)(t?.iban || '');
+  let [E,D]=(0,_.useState)(t?.accountHolder || t?.name || '');
   let [ee,te]=(0,_.useState)(null);
   let [ne,O]=(0,_.useState)(null);
+
+  // State for linking Bank Account + Bilhete de Identidade (BI)
+  let [linkBankName, setLinkBankName] = (0,_.useState)(t?.bankName || 'Banco Angolano de Investimentos (BAI)');
+  let [linkIban, setLinkIban] = (0,_.useState)(t?.iban || '');
+  let [linkHolder, setLinkHolder] = (0,_.useState)(t?.accountHolder || t?.name || '');
+  let [linkBiNumber, setLinkBiNumber] = (0,_.useState)(t?.idNumber || '');
+  let [linkBiFront, setLinkBiFront] = (0,_.useState)(t?.idCardFront || '');
+  let [linkBiBack, setLinkBiBack] = (0,_.useState)(t?.idCardBack || '');
+  let [linkBusy, setLinkBusy] = (0,_.useState)(false);
+  let [linkError, setLinkError] = (0,_.useState)(null);
+  let [linkSuccess, setLinkSuccess] = (0,_.useState)(null);
+
+  (0,_.useEffect)(()=>{
+    if(t){
+      C(t.bankName || 'Banco Angolano de Investimentos (BAI)');
+      T(t.iban || '');
+      D(t.accountHolder || t.name || '');
+    }
+  },[t?.bankName, t?.iban, t?.accountHolder, t?.name]);
+
+  let openLinkBankModal = () => {
+    setLinkBankName(t?.bankName || 'Banco Angolano de Investimentos (BAI)');
+    setLinkIban(t?.iban || '');
+    setLinkHolder(t?.accountHolder || t?.name || '');
+    setLinkBiNumber(t?.idNumber || '');
+    setLinkBiFront(t?.idCardFront || '');
+    setLinkBiBack(t?.idCardBack || '');
+    setLinkError(null);
+    setLinkSuccess(null);
+    i('link_bank');
+  };
+
+  let handleLinkBiPhoto = (ev: any, side: 'front' | 'back') => {
+    let file = ev.target.files?.[0];
+    if(!file) return;
+    setLinkError(null);
+    compressImageToDataUrl(file)
+      .then((dataUrl: string) => {
+        if(side === 'front') setLinkBiFront(dataUrl);
+        else setLinkBiBack(dataUrl);
+      })
+      .catch((err: any) => {
+        setLinkError(err?.message || 'Não foi possível processar a fotografia do Bilhete de Identidade.');
+      });
+  };
+
+  let handleLinkBankSubmit = async (ev: any) => {
+    ev.preventDefault();
+    setLinkError(null);
+    setLinkSuccess(null);
+    if(!linkIban.trim() || linkIban.replace(/[^a-zA-Z0-9]/g, '').length < 10){
+      setLinkError('Insere um IBAN angolano válido (ex: AO06...).');
+      return;
+    }
+    if(!linkHolder.trim()){
+      setLinkError('Insere o nome do titular da conta bancária.');
+      return;
+    }
+    if(!linkBiNumber.trim() || linkBiNumber.trim().length < 6){
+      setLinkError('Insere o número do teu Bilhete de Identidade (BI).');
+      return;
+    }
+    if(!linkBiFront || !linkBiBack){
+      setLinkError('Anexa as fotografias da Frente e do Verso do Bilhete de Identidade.');
+      return;
+    }
+    setLinkBusy(true);
+    try{
+      await linkBankAccountWithIdentity(
+        t.id,
+        linkBankName,
+        linkIban.trim().toUpperCase(),
+        linkHolder.trim(),
+        linkBiNumber.trim().toUpperCase(),
+        linkBiFront,
+        linkBiBack
+      );
+      setLinkSuccess('Conta bancária e Bilhete de Identidade enviados! O Administrador irá validar os dados para liberar os teus levantamentos.');
+      setTimeout(()=>{
+        i(null);
+        setLinkSuccess(null);
+      }, 2200);
+    }catch(err: any){
+      setLinkError(err?.message || 'Erro ao vincular conta bancária e Bilhete de Identidade.');
+    }finally{
+      setLinkBusy(false);
+    }
+  };
 
   let re=Te(t.id);
   let ie=re.filter(e=>a==='all'?!0:a==='carregamento'?e.type==='carregamento':a==='compra'?e.type==='compra_oficial'||e.type==='compra_revenda':a==='venda'?e.type==='venda_recebida':a!=='levantamento'||e.type==='levantamento');
@@ -2189,11 +2285,17 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
     }
   };
 
-  // Submit Withdrawal: permite qualquer valor positivo até ao saldo disponível
+  // Submit Withdrawal: requer conta bancária + BI vinculados e aprovados (ou conta Admin)
   let A=ev=>{
     ev.preventDefault();
     O(null);
     te(null);
+    if(!isBankVerified && !isAdminAccount){
+      O(isBankPending
+        ? 'A tua conta bancária e Bilhete de Identidade estão em análise pelo Administrador.'
+        : 'Vincula primeiro a tua conta bancária com o Bilhete de Identidade para poder levantar fundos.');
+      return;
+    }
     let numericAmt = parseWithdrawAmount(withdrawAmountStr);
     if(!Number.isFinite(numericAmt) || numericAmt <= 0){
       O('Por favor, seleciona ou digita um montante maior que zero para sacar.');
@@ -2207,16 +2309,19 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
       }
       return;
     }
-    if(!w || !w.trim()){
+    let targetBank = isAdminAccount ? S : (t.bankName || S);
+    let targetIban = isAdminAccount ? w.trim() : (t.iban || w.trim());
+    let targetHolder = isAdminAccount ? E.trim() : (t.accountHolder || t.name || E.trim());
+    if(!targetIban){
       O('Por favor, introduz o IBAN de destino em Angola (AO06...).');
       return;
     }
-    if(!E || !E.trim()){
+    if(!targetHolder){
       O('Por favor, indica o nome do titular da conta bancária.');
       return;
     }
     try{
-      Oe(t.id, numericAmt, w.trim(), S, E.trim());
+      Oe(t.id, numericAmt, targetIban, targetBank, targetHolder);
       te(`Pedido de saque de ${F(numericAmt)} enviado! Aparecerá no extrato como Pendente e só será debitado e marcado como Sucesso após aprovação do Adm.`);
       setTimeout(()=>{
         i(null);
@@ -2315,6 +2420,64 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
         (0,V.jsx)('span',{className:'text-base font-bold text-neutral-900 tabular-nums',children:F(e.totalWithdrawn)})
       ]})
     ]}),
+    /* CARD DE CONTA BANCÁRIA & BILHETE DE IDENTIDADE PARA RECEBIMENTOS */
+    !isAdminAccount && (0,V.jsxs)('div',{className:`p-5 rounded-2xl border shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4 ${isBankVerified?'bg-emerald-50/60 border-emerald-200':isBankPending?'bg-amber-50/70 border-amber-300':isBankRejected?'bg-red-50/70 border-red-300':'bg-white border-orange-200'}`,children:[
+      (0,V.jsxs)('div',{className:'flex items-start gap-3.5 min-w-0',children:[
+        (0,V.jsx)('div',{className:`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${isBankVerified?'bg-emerald-600 text-white':isBankPending?'bg-amber-500 text-white':isBankRejected?'bg-red-600 text-white':'bg-[#FF6A00] text-white'}`,children:(0,V.jsx)(et,{className:'w-5 h-5'})}),
+        (0,V.jsxs)('div',{className:'space-y-1 min-w-0',children:[
+          (0,V.jsxs)('div',{className:'flex items-center gap-2 flex-wrap',children:[
+            (0,V.jsx)('h2',{className:'text-sm sm:text-base font-black text-neutral-900',children:'Conta Bancária & Bilhete de Identidade para Recebimento'}),
+            (0,V.jsx)('span',{className:`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${isBankVerified?'bg-emerald-100 text-emerald-800 border border-emerald-300':isBankPending?'bg-amber-100 text-amber-900 border border-amber-300':isBankRejected?'bg-red-100 text-red-800 border border-red-300':'bg-orange-100 text-orange-900 border border-orange-300'}`,children:isBankVerified?'Aprovada':isBankPending?'Em Análise pelo Adm':isBankRejected?'Recusada — Corrigir':'Não Vinculada'})
+          ]}),
+          isBankVerified?(0,V.jsxs)('div',{className:'text-xs text-neutral-700 space-y-0.5',children:[
+            (0,V.jsxs)('p',{children:[(0,V.jsx)('strong',{children:t.bankName}),' · Titular: ',(0,V.jsx)('strong',{children:t.accountHolder || t.name})]}),
+            (0,V.jsxs)('p',{className:'font-mono text-[11px] text-neutral-600',children:['IBAN: ',t.iban,' · BI: ',t.idNumber]})
+          ]}):isBankPending?(0,V.jsxs)('div',{className:'text-xs text-amber-900 space-y-0.5',children:[
+            (0,V.jsxs)('p',{children:['Os dados de ',(0,V.jsx)('strong',{children:t.bankName}),' (IBAN ',(0,V.jsx)('span',{className:'font-mono',children:t.iban}),') e o BI ',(0,V.jsx)('strong',{className:'font-mono',children:t.idNumber}),' estão a ser verificados pelo Administrador.']}),
+            (0,V.jsx)('p',{className:'text-[11px] text-amber-800',children:'Assim que aprovados, os levantamentos ficam disponíveis de imediato.'})
+          ]}):isBankRejected?(0,V.jsxs)('div',{className:'text-xs text-red-800 space-y-1',children:[
+            (0,V.jsx)('p',{className:'font-semibold',children:t.bankRejectionReason || 'Os dados bancários ou fotos do BI enviados foram recusados. Corrige e envia novamente.'}),
+            t.iban && (0,V.jsxs)('p',{className:'text-[11px] text-red-700 font-mono',children:['Último IBAN submetido: ',t.iban,' · BI: ',t.idNumber || '—']})
+          ]}):(0,V.jsx)('p',{className:'text-xs text-neutral-600 leading-relaxed',children:'Para receber levantamentos na tua conta bancária em Angola, vincula aqui o teu IBAN juntamente com o teu Bilhete de Identidade (BI).'})
+        ]})
+      ]}),
+      (0,V.jsx)('div',{className:'shrink-0',children:
+        (0,V.jsxs)('button',{type:'button',onClick:openLinkBankModal,className:`w-full md:w-auto px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-xs ${isBankVerified?'bg-white hover:bg-neutral-100 text-neutral-900 border border-neutral-300':isBankPending?'bg-amber-600 hover:bg-amber-700 text-white':'bg-neutral-900 hover:bg-neutral-800 text-amber-400'}`,children:[
+          (0,V.jsx)(R,{className:'w-4 h-4'}),
+          (0,V.jsx)('span',{children:isBankVerified?'Atualizar Banco / BI':isBankPending?'Rever Dados Enviados':isBankRejected?'Corrigir e Reenviar':'Vincular Conta Bancária & BI'})
+        ]})
+      })
+    ]}),
+
+    /* CARD DE CONTA BANCÁRIA & BILHETE DE IDENTIDADE PARA RECEBIMENTOS */
+    !isAdminAccount && (0,V.jsxs)('div',{className:`p-5 rounded-2xl border shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4 ${isBankVerified?'bg-emerald-50/60 border-emerald-200':isBankPending?'bg-amber-50/70 border-amber-300':isBankRejected?'bg-red-50/70 border-red-300':'bg-white border-orange-200'}`,children:[
+      (0,V.jsxs)('div',{className:'flex items-start gap-3.5 min-w-0',children:[
+        (0,V.jsx)('div',{className:`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${isBankVerified?'bg-emerald-600 text-white':isBankPending?'bg-amber-500 text-white':isBankRejected?'bg-red-600 text-white':'bg-[#FF6A00] text-white'}`,children:(0,V.jsx)(et,{className:'w-5 h-5'})}),
+        (0,V.jsxs)('div',{className:'space-y-1 min-w-0',children:[
+          (0,V.jsxs)('div',{className:'flex items-center gap-2 flex-wrap',children:[
+            (0,V.jsx)('h2',{className:'text-sm sm:text-base font-black text-neutral-900',children:'Conta Bancária & Bilhete de Identidade para Recebimento'}),
+            (0,V.jsx)('span',{className:`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${isBankVerified?'bg-emerald-100 text-emerald-800 border border-emerald-300':isBankPending?'bg-amber-100 text-amber-900 border border-amber-300':isBankRejected?'bg-red-100 text-red-800 border border-red-300':'bg-orange-100 text-orange-900 border border-orange-300'}`,children:isBankVerified?'Aprovada':isBankPending?'Em Análise pelo Adm':isBankRejected?'Recusada — Corrigir':'Não Vinculada'})
+          ]}),
+          isBankVerified?(0,V.jsxs)('div',{className:'text-xs text-neutral-700 space-y-0.5',children:[
+            (0,V.jsxs)('p',{children:[(0,V.jsx)('strong',{children:t.bankName}),' · Titular: ',(0,V.jsx)('strong',{children:t.accountHolder || t.name})]}),
+            (0,V.jsxs)('p',{className:'font-mono text-[11px] text-neutral-600',children:['IBAN: ',t.iban,' · BI: ',t.idNumber]})
+          ]}):isBankPending?(0,V.jsxs)('div',{className:'text-xs text-amber-900 space-y-0.5',children:[
+            (0,V.jsxs)('p',{children:['Os dados de ',(0,V.jsx)('strong',{children:t.bankName}),' (IBAN ',(0,V.jsx)('span',{className:'font-mono',children:t.iban}),') e o BI ',(0,V.jsx)('strong',{className:'font-mono',children:t.idNumber}),' estão a ser verificados pelo Administrador.']}),
+            (0,V.jsx)('p',{className:'text-[11px] text-amber-800',children:'Assim que aprovados, os levantamentos ficam disponíveis de imediato.'})
+          ]}):isBankRejected?(0,V.jsxs)('div',{className:'text-xs text-red-800 space-y-1',children:[
+            (0,V.jsx)('p',{className:'font-semibold',children:t.bankRejectionReason || 'Os dados bancários ou fotos do BI enviados foram recusados. Corrige e envia novamente.'}),
+            t.iban && (0,V.jsxs)('p',{className:'text-[11px] text-red-700 font-mono',children:['Último IBAN submetido: ',t.iban,' · BI: ',t.idNumber || '—']})
+          ]}):(0,V.jsx)('p',{className:'text-xs text-neutral-600 leading-relaxed',children:'Para receber levantamentos na tua conta bancária em Angola, vincula aqui o teu IBAN juntamente com o teu Bilhete de Identidade (BI).'})
+        ]})
+      ]}),
+      (0,V.jsx)('div',{className:'shrink-0',children:
+        (0,V.jsxs)('button',{type:'button',onClick:openLinkBankModal,className:`w-full md:w-auto px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-xs ${isBankVerified?'bg-white hover:bg-neutral-100 text-neutral-900 border border-neutral-300':isBankPending?'bg-amber-600 hover:bg-amber-700 text-white':'bg-neutral-900 hover:bg-neutral-800 text-amber-400'}`,children:[
+          (0,V.jsx)(R,{className:'w-4 h-4'}),
+          (0,V.jsx)('span',{children:isBankVerified?'Atualizar Banco / BI':isBankPending?'Rever Dados Enviados':isBankRejected?'Corrigir e Reenviar':'Vincular Conta Bancária & BI'})
+        ]})
+      })
+    ]}),
+
     (0,V.jsxs)('div',{className:'bg-white rounded-2xl border border-neutral-200 overflow-hidden shadow-2xs grid grid-cols-1 md:grid-cols-12',children:[
       (0,V.jsx)('div',{className:'md:col-span-5 relative h-44 md:h-auto min-h-[170px] overflow-hidden',children:
         (0,V.jsx)('img',{src:'/assets/aistudio/IMG_4205_664bd030.jpeg',alt:'Caixa e Checkout Oficial BABA SHOPPING',className:'w-full h-full object-cover object-center'})
@@ -2498,16 +2661,105 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
       ]})
     ]})}),
 
-    /* MODAL DE LEVANTAMENTO (WITHDRAW) COM VALIDAÇÃO AMIGÁVEL E SEM ERRO NATIVO */
-    r==='withdraw'&&(0,V.jsx)('div',{className:'fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fadeIn',children:(0,V.jsxs)('div',{className:'bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-neutral-200',children:[
+    /* MODAL DE VÍNCULO DE CONTA BANCÁRIA + BILHETE DE IDENTIDADE (BI) */
+    r==='link_bank'&&(0,V.jsx)('div',{className:'fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fadeIn',children:(0,V.jsxs)('div',{className:'bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-neutral-200 my-auto',children:[
+      (0,V.jsxs)('div',{className:'p-4 bg-neutral-900 text-white flex items-center justify-between',children:[
+        (0,V.jsxs)('div',{className:'flex items-center gap-2',children:[
+          (0,V.jsx)(et,{className:'w-4 h-4 text-amber-400'}),
+          (0,V.jsx)('h3',{className:'font-bold text-sm',children:'Vincular Conta Bancária & BI para Recebimento'})
+        ]}),
+        (0,V.jsx)('button',{type:'button',onClick:()=>i(null),className:'text-neutral-400 hover:text-white cursor-pointer',children:'✕'})
+      ]}),
+      (0,V.jsxs)('form',{onSubmit:handleLinkBankSubmit,noValidate:true,className:'p-5 space-y-4 max-h-[82vh] overflow-y-auto',children:[
+        (0,V.jsxs)('div',{className:'p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1',children:[
+          (0,V.jsx)('span',{className:'font-black block',children:'Segurança Bancária e Bilhete de Identidade'}),
+          (0,V.jsx)('p',{className:'text-[11px] text-amber-900 leading-relaxed',children:'Para receberes os teus levantamentos, informa os dados da conta bancária e anexa o teu Bilhete de Identidade (Frente e Verso). O Administrador validará o vínculo.'})
+        ]}),
+        (0,V.jsxs)('div',{className:'space-y-3',children:[
+          (0,V.jsxs)('div',{children:[
+            (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'Banco em Angola:'}),
+            (0,V.jsxs)('select',{value:linkBankName,onChange:ev=>setLinkBankName(ev.target.value),className:'w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-xs text-neutral-900 focus:outline-none focus:ring-2 focus:ring-amber-500',children:[
+              (0,V.jsx)('option',{value:'Banco Angolano de Investimentos (BAI)',children:'Banco Angolano de Investimentos (BAI)'}),
+              (0,V.jsx)('option',{value:'Banco de Fomento Angola (BFA)',children:'Banco de Fomento Angola (BFA)'}),
+              (0,V.jsx)('option',{value:'Banco BIC Angola',children:'Banco BIC Angola'}),
+              (0,V.jsx)('option',{value:'Banco Millennium Atlântico (BMA)',children:'Banco Millennium Atlântico (BMA)'}),
+              (0,V.jsx)('option',{value:'Banco Sol',children:'Banco Sol'}),
+              (0,V.jsx)('option',{value:'Standard Bank Angola',children:'Standard Bank Angola'}),
+              (0,V.jsx)('option',{value:'Banco Caixa Geral Angola (BCGA)',children:'Banco Caixa Geral Angola (BCGA)'})
+            ]})
+          ]}),
+          (0,V.jsxs)('div',{className:'grid grid-cols-1 sm:grid-cols-2 gap-3',children:[
+            (0,V.jsxs)('div',{children:[
+              (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'IBAN Angolano (AO06...):'}),
+              (0,V.jsx)('input',{type:'text',value:linkIban,onChange:ev=>{setLinkIban(ev.target.value.toUpperCase());setLinkError(null);},placeholder:'AO06.xxxx.xxxx.xxxx.xxxx.xxxx.x',className:'w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-xs font-mono text-neutral-900 focus:outline-none focus:ring-2 focus:ring-amber-500'})
+            ]}),
+            (0,V.jsxs)('div',{children:[
+              (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'Titular da Conta Bancária:'}),
+              (0,V.jsx)('input',{type:'text',value:linkHolder,onChange:ev=>{setLinkHolder(ev.target.value);setLinkError(null);},placeholder:'Nome completo do titular',className:'w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-xs text-neutral-900 focus:outline-none focus:ring-2 focus:ring-amber-500'})
+            ]})
+          ]}),
+          (0,V.jsxs)('div',{children:[
+            (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'Nº do Bilhete de Identidade (BI):'}),
+            (0,V.jsx)('input',{type:'text',value:linkBiNumber,onChange:ev=>{setLinkBiNumber(ev.target.value.toUpperCase());setLinkError(null);},placeholder:'Ex: 007294812LA041',maxLength:20,className:'w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-xs font-mono font-bold text-neutral-900 uppercase focus:outline-none focus:ring-2 focus:ring-amber-500'})
+          ]}),
+          (0,V.jsxs)('div',{className:'grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1',children:[
+            (0,V.jsxs)('div',{className:'border border-neutral-200 rounded-xl p-3 bg-neutral-50 text-center space-y-2',children:[
+              (0,V.jsx)('span',{className:'font-bold text-neutral-700 block text-[11px]',children:'1. Foto da FRENTE do BI *'}),
+              linkBiFront?(0,V.jsxs)('div',{className:'relative rounded-xl overflow-hidden aspect-[16/10] bg-white border border-neutral-200',children:[
+                (0,V.jsx)('img',{src:linkBiFront,alt:'Frente BI',className:'w-full h-full object-contain'}),
+                (0,V.jsx)('button',{type:'button',onClick:()=>setLinkBiFront(''),className:'absolute top-1 right-1 px-2 py-0.5 bg-black/70 text-white rounded text-[10px] cursor-pointer',children:'Trocar'})
+              ]}):(0,V.jsxs)('label',{className:'cursor-pointer border-2 border-dashed border-neutral-300 rounded-xl p-4 flex flex-col items-center justify-center hover:bg-neutral-100 transition-colors',children:[
+                (0,V.jsx)(Wt,{className:'w-5 h-5 text-[#FF6A00] mb-1'}),
+                (0,V.jsx)('span',{className:'text-[11px] font-bold text-neutral-800',children:'Carregar Frente'}),
+                (0,V.jsx)('span',{className:'text-[10px] text-neutral-400',children:'PNG, JPG ou câmara'}),
+                (0,V.jsx)('input',{type:'file',accept:'image/*',onChange:ev=>handleLinkBiPhoto(ev,'front'),className:'hidden'})
+              ]})
+            ]}),
+            (0,V.jsxs)('div',{className:'border border-neutral-200 rounded-xl p-3 bg-neutral-50 text-center space-y-2',children:[
+              (0,V.jsx)('span',{className:'font-bold text-neutral-700 block text-[11px]',children:'2. Foto do VERSO do BI *'}),
+              linkBiBack?(0,V.jsxs)('div',{className:'relative rounded-xl overflow-hidden aspect-[16/10] bg-white border border-neutral-200',children:[
+                (0,V.jsx)('img',{src:linkBiBack,alt:'Verso BI',className:'w-full h-full object-contain'}),
+                (0,V.jsx)('button',{type:'button',onClick:()=>setLinkBiBack(''),className:'absolute top-1 right-1 px-2 py-0.5 bg-black/70 text-white rounded text-[10px] cursor-pointer',children:'Trocar'})
+              ]}):(0,V.jsxs)('label',{className:'cursor-pointer border-2 border-dashed border-neutral-300 rounded-xl p-4 flex flex-col items-center justify-center hover:bg-neutral-100 transition-colors',children:[
+                (0,V.jsx)(Wt,{className:'w-5 h-5 text-[#FF6A00] mb-1'}),
+                (0,V.jsx)('span',{className:'text-[11px] font-bold text-neutral-800',children:'Carregar Verso'}),
+                (0,V.jsx)('span',{className:'text-[10px] text-neutral-400',children:'PNG, JPG ou câmara'}),
+                (0,V.jsx)('input',{type:'file',accept:'image/*',onChange:ev=>handleLinkBiPhoto(ev,'back'),className:'hidden'})
+              ]})
+            ]})
+          ]})
+        ]}),
+        linkError&&(0,V.jsx)('div',{className:'p-2.5 bg-red-50 text-red-700 text-xs rounded-xl border border-red-200 font-semibold',children:linkError}),
+        linkSuccess&&(0,V.jsxs)('div',{className:'p-2.5 bg-emerald-50 text-emerald-800 text-xs rounded-xl border border-emerald-200 flex items-center gap-1.5 font-bold',children:[(0,V.jsx)(ct,{className:'w-4 h-4 text-emerald-600 shrink-0'}),(0,V.jsx)('span',{children:linkSuccess})]}),
+        (0,V.jsxs)('div',{className:'flex items-center gap-2 pt-2',children:[
+          (0,V.jsx)('button',{type:'button',onClick:()=>i(null),className:'flex-1 py-2.5 border border-neutral-300 text-neutral-700 font-semibold text-xs rounded-xl hover:bg-neutral-50 cursor-pointer',children:'Cancelar'}),
+          (0,V.jsx)('button',{type:'submit',disabled:linkBusy,className:'flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 disabled:opacity-50 text-amber-400 font-black text-xs rounded-xl shadow-xs transition-colors cursor-pointer',children:linkBusy?'A enviar dados...':'Enviar Banco & BI para Análise'})
+        ]})
+      ]})
+    ]})}),
+
+    /* MODAL DE LEVANTAMENTO (WITHDRAW) COM VÍNCULO OBRIGATÓRIO DE CONTA + BI */
+    r==='withdraw'&&(0,V.jsx)('div',{className:'fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fadeIn',children:(0,V.jsxs)('div',{className:'bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-neutral-200 my-auto',children:[
       (0,V.jsxs)('div',{className:'p-4 bg-neutral-900 text-white flex items-center justify-between',children:[
         (0,V.jsxs)('div',{className:'flex items-center gap-2',children:[
           (0,V.jsx)(et,{className:'w-4 h-4 text-amber-400'}),
           (0,V.jsx)('h3',{className:'font-bold text-sm',children:'Levantamento Bancário (Angola)'})
         ]}),
-        (0,V.jsx)('button',{type:'button',onClick:()=>i(null),className:'text-neutral-400 hover:text-white',children:'✕'})
+        (0,V.jsx)('button',{type:'button',onClick:()=>i(null),className:'text-neutral-400 hover:text-white cursor-pointer',children:'✕'})
       ]}),
-      (0,V.jsxs)('form',{onSubmit:A,noValidate:true,className:'p-5 space-y-4',children:[
+      (!isBankVerified && !isAdminAccount)?(0,V.jsxs)('div',{className:'p-5 space-y-4',children:[
+        (0,V.jsxs)('div',{className:`p-4 rounded-2xl border space-y-2 ${isBankPending?'bg-amber-50 border-amber-200 text-amber-950':isBankRejected?'bg-red-50 border-red-200 text-red-900':'bg-orange-50 border-orange-200 text-neutral-900'}`,children:[
+          (0,V.jsxs)('div',{className:'flex items-center gap-2 font-black text-sm',children:[
+            isBankPending?(0,V.jsx)(ut,{className:'w-5 h-5 text-amber-600 shrink-0'}):(0,V.jsx)(st,{className:'w-5 h-5 text-[#FF6A00] shrink-0'}),
+            (0,V.jsx)('span',{children:isBankPending?'Conta Bancária & BI em Análise':isBankRejected?'Vínculo Bancário & BI Recusado':'Conta Bancária & BI Necessários'})
+          ]}),
+          (0,V.jsx)('p',{className:'text-xs leading-relaxed',children:isBankPending?`Os teus dados (${t.bankName} · BI ${t.idNumber}) foram enviados e aguardam validação do Administrador para desbloquear levantamentos.`:isBankRejected?(t.bankRejectionReason || 'Os documentos enviados precisam de correção. Atualiza a conta bancária e o BI para poder sacar.'):'Para efetuar levantamentos para Angola, vincula primeiro a tua conta bancária (IBAN) juntamente com o teu Bilhete de Identidade (Frente e Verso).'})
+        ]}),
+        (0,V.jsxs)('div',{className:'flex items-center gap-2',children:[
+          (0,V.jsx)('button',{type:'button',onClick:()=>i(null),className:'flex-1 py-2.5 border border-neutral-300 text-neutral-700 font-semibold text-xs rounded-xl hover:bg-neutral-50 cursor-pointer',children:'Fechar'}),
+          (0,V.jsx)('button',{type:'button',onClick:openLinkBankModal,className:'flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-amber-400 font-black text-xs rounded-xl shadow-xs cursor-pointer',children:isBankPending?'Rever Dados Enviados':isBankRejected?'Corrigir Banco & BI':'Vincular Conta & BI Agora'})
+        ]})
+      ]}):(0,V.jsxs)('form',{onSubmit:A,noValidate:true,className:'p-5 space-y-4',children:[
         (0,V.jsxs)('div',{className:'p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-xs space-y-1',children:[
           (0,V.jsxs)('div',{className:'flex justify-between text-neutral-600',children:[
             (0,V.jsx)('span',{children:'Saldo disponível na conta:'}),
@@ -2543,25 +2795,35 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
             },val))
           ]})
         ]}),
-        (0,V.jsxs)('div',{children:[
-          (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'Banco de Destino em Angola:'}),
-          (0,V.jsxs)('select',{value:S,onChange:e=>C(e.target.value),className:'w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-xs text-neutral-900 focus:outline-none focus:ring-2 focus:ring-amber-500',children:[
-            (0,V.jsx)('option',{value:'Banco Angolano de Investimentos (BAI)',children:'Banco Angolano de Investimentos (BAI)'}),
-            (0,V.jsx)('option',{value:'Banco de Fomento Angola (BFA)',children:'Banco de Fomento Angola (BFA)'}),
-            (0,V.jsx)('option',{value:'Banco BIC Angola',children:'Banco BIC Angola'}),
-            (0,V.jsx)('option',{value:'Banco Millennium Atlântico (BMA)',children:'Banco Millennium Atlântico (BMA)'}),
-            (0,V.jsx)('option',{value:'Banco Sol',children:'Banco Sol'}),
-            (0,V.jsx)('option',{value:'Standard Bank Angola',children:'Standard Bank Angola'}),
-            (0,V.jsx)('option',{value:'Banco Caixa Geral Angola (BCGA)',children:'Banco Caixa Geral Angola (BCGA)'})
+        !isAdminAccount?(0,V.jsxs)('div',{className:'p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1 text-xs',children:[
+          (0,V.jsxs)('div',{className:'flex items-center justify-between',children:[
+            (0,V.jsx)('span',{className:'text-[10px] font-black uppercase text-emerald-800',children:'Conta Bancária Verificada'}),
+            (0,V.jsx)('button',{type:'button',onClick:openLinkBankModal,className:'text-[11px] font-bold text-[#FF6A00] hover:underline cursor-pointer',children:'Alterar'})
+          ]}),
+          (0,V.jsx)('div',{className:'font-bold text-neutral-900',children:t.bankName}),
+          (0,V.jsx)('div',{className:'font-mono text-xs text-neutral-800',children:t.iban}),
+          (0,V.jsxs)('div',{className:'text-[11px] text-neutral-600',children:['Titular: ',(0,V.jsx)('strong',{children:t.accountHolder || t.name}),' · BI: ',(0,V.jsx)('span',{className:'font-mono',children:t.idNumber})]})
+        ]}):(0,V.jsxs)(V.Fragment,{children:[
+          (0,V.jsxs)('div',{children:[
+            (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'Banco de Destino em Angola:'}),
+            (0,V.jsxs)('select',{value:S,onChange:e=>C(e.target.value),className:'w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-xs text-neutral-900 focus:outline-none focus:ring-2 focus:ring-amber-500',children:[
+              (0,V.jsx)('option',{value:'Banco Angolano de Investimentos (BAI)',children:'Banco Angolano de Investimentos (BAI)'}),
+              (0,V.jsx)('option',{value:'Banco de Fomento Angola (BFA)',children:'Banco de Fomento Angola (BFA)'}),
+              (0,V.jsx)('option',{value:'Banco BIC Angola',children:'Banco BIC Angola'}),
+              (0,V.jsx)('option',{value:'Banco Millennium Atlântico (BMA)',children:'Banco Millennium Atlântico (BMA)'}),
+              (0,V.jsx)('option',{value:'Banco Sol',children:'Banco Sol'}),
+              (0,V.jsx)('option',{value:'Standard Bank Angola',children:'Standard Bank Angola'}),
+              (0,V.jsx)('option',{value:'Banco Caixa Geral Angola (BCGA)',children:'Banco Caixa Geral Angola (BCGA)'})
+            ]})
+          ]}),
+          (0,V.jsxs)('div',{children:[
+            (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'IBAN Angolano (AO06...):'}),
+            (0,V.jsx)('input',{type:'text',value:w,onChange:e=>T(e.target.value),placeholder:'AO06.xxxx.xxxx.xxxx.xxxx.xxxx.x',className:'w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-xs font-mono text-neutral-900 focus:outline-none focus:ring-2 focus:ring-amber-500'})
+          ]}),
+          (0,V.jsxs)('div',{children:[
+            (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'Nome do Titular da Conta:'}),
+            (0,V.jsx)('input',{type:'text',value:E,onChange:e=>D(e.target.value),className:'w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-xs text-neutral-900 focus:outline-none focus:ring-2 focus:ring-amber-500'})
           ]})
-        ]}),
-        (0,V.jsxs)('div',{children:[
-          (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'IBAN Angolano (AO06...):'}),
-          (0,V.jsx)('input',{type:'text',value:w,onChange:e=>T(e.target.value),placeholder:'AO06.xxxx.xxxx.xxxx.xxxx.xxxx.x',className:'w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-xs font-mono text-neutral-900 focus:outline-none focus:ring-2 focus:ring-amber-500'})
-        ]}),
-        (0,V.jsxs)('div',{children:[
-          (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'Nome do Titular da Conta:'}),
-          (0,V.jsx)('input',{type:'text',value:E,onChange:e=>D(e.target.value),className:'w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-xs text-neutral-900 focus:outline-none focus:ring-2 focus:ring-amber-500'})
         ]}),
         (0,V.jsxs)('div',{className:'p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 leading-relaxed',children:[
           'ℹ️ ',(0,V.jsx)('strong',{children:'Aprovação do Administrador:'}),' O teu pedido de saque aparecerá no extrato como ',(0,V.jsx)('strong',{children:'Pendente'}),'. O valor só será debitado da tua conta e marcado como ',(0,V.jsx)('strong',{children:'Sucesso'}),' após aprovação do Administrador.'
@@ -2605,10 +2867,26 @@ dn=({currentUser:e,onNavigateToMarket:t})=>{let[n,r]=(0,_.useState)(`verificacao
             <div className="space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl sm:text-2xl font-black text-neutral-950">{e.name}</h1>
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold border border-emerald-200 flex items-center gap-1">
-                  <R className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>BI Verificado</span>
-                </span>
+                {hasVerifiedIdentity(e) ? (
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold border border-emerald-200 flex items-center gap-1">
+                    <R className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Conta Bancária &amp; BI Verificados</span>
+                  </span>
+                ) : e.bankLinkStatus === 'em_analise' ? (
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-xs font-bold border border-amber-200 flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Banco &amp; BI em Análise</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => i('carteira')}
+                    className="px-2.5 py-0.5 rounded-full bg-orange-100 hover:bg-orange-200 text-orange-900 text-xs font-bold border border-orange-300 flex items-center gap-1 cursor-pointer"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5 text-[#FF6A00]" />
+                    <span>{e.bankLinkStatus === 'rejeitada' ? 'Corrigir Banco & BI' : 'Vincular Banco & BI'}</span>
+                  </button>
+                )}
                 {e.role === 'admin' && (
                   <span className="px-2 py-0.5 rounded-md bg-amber-400 text-neutral-950 text-[10px] font-black uppercase">
                     Administrador
@@ -2618,7 +2896,7 @@ dn=({currentUser:e,onNavigateToMarket:t})=>{let[n,r]=(0,_.useState)(`verificacao
               <div className="flex flex-wrap items-center gap-y-1 gap-x-4 text-xs text-neutral-500">
                 <span className="flex items-center gap-1">
                   <FileText className="w-3.5 h-3.5 text-neutral-400" />
-                  Nº BI: <strong className="text-neutral-800 font-mono">{e.idNumber}</strong>
+                  Nº BI: <strong className="text-neutral-800 font-mono">{e.idNumber || 'Por vincular'}</strong>
                 </span>
                 <span className="flex items-center gap-1">
                   <Ct className="w-3.5 h-3.5 text-neutral-400" />
@@ -2697,7 +2975,7 @@ dn=({currentUser:e,onNavigateToMarket:t})=>{let[n,r]=(0,_.useState)(`verificacao
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${o === 'bi_dossier' ? 'bg-neutral-900 text-white shadow-xs' : 'text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100'}`}
         >
           <R className="w-3.5 h-3.5 text-emerald-500" />
-          <span>Dossiê do Bilhete de Identidade</span>
+          <span>Conta Bancária &amp; Bilhete (BI)</span>
         </button>
       </div>
 
@@ -2848,30 +3126,46 @@ dn=({currentUser:e,onNavigateToMarket:t})=>{let[n,r]=(0,_.useState)(`verificacao
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-100 pb-4">
             <div>
               <h3 className="text-base font-black text-neutral-900 flex items-center gap-2">
-                <R className="w-5 h-5 text-emerald-600" />
-                <span>Bilhete de Identidade Nacional (Angola)</span>
+                <R className={`w-5 h-5 ${hasVerifiedIdentity(e) ? 'text-emerald-600' : 'text-[#FF6A00]'}`} />
+                <span>Conta Bancária &amp; Bilhete de Identidade (Angola)</span>
               </h3>
               <p className="text-xs text-neutral-500 mt-0.5">
-                Dados cadastrais autênticos verificados e validados pelo Administrador do BABA SHOPPING.
+                O Bilhete de Identidade é submetido ao vincular a tua conta bancária para recebimento na Carteira.
               </p>
             </div>
-            <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black border border-emerald-300 self-start sm:self-auto">
-              STATUS: ATIVO &amp; REGULARIZADO
+            <span className={`px-3 py-1 rounded-full text-xs font-black border self-start sm:self-auto ${hasVerifiedIdentity(e) ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : e.bankLinkStatus === 'em_analise' ? 'bg-amber-100 text-amber-900 border-amber-300' : e.bankLinkStatus === 'rejeitada' ? 'bg-red-100 text-red-800 border-red-300' : 'bg-orange-100 text-orange-900 border-orange-300'}`}>
+              {hasVerifiedIdentity(e) ? 'STATUS: BANCO & BI VERIFICADOS' : e.bankLinkStatus === 'em_analise' ? 'STATUS: EM ANÁLISE PELO ADM' : e.bankLinkStatus === 'rejeitada' ? 'STATUS: RECUSADO — CORRIGIR' : 'STATUS: POR VINCULAR'}
             </span>
           </div>
 
+          {!hasVerifiedIdentity(e) && !e.idNumber && (
+            <div className="p-5 rounded-2xl bg-orange-50/70 border border-orange-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1 text-xs text-neutral-700">
+                <p className="font-black text-neutral-900 text-sm">Conta bancária e BI ainda não vinculados</p>
+                <p>Podes comprar e negociar normalmente. Quando quiseres levantar fundos, vincula a tua conta bancária com o teu BI na Carteira.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => i('carteira')}
+                className="px-4 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-amber-400 text-xs font-black rounded-xl shrink-0 cursor-pointer"
+              >
+                Ir para Carteira Vincular
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
             <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200">
-              <span className="text-[10px] font-bold uppercase text-neutral-400 block">Nome no BI</span>
-              <span className="text-xs font-bold text-neutral-900 block mt-0.5">{e.name}</span>
+              <span className="text-[10px] font-bold uppercase text-neutral-400 block">Banco / Titular</span>
+              <span className="text-xs font-bold text-neutral-900 block mt-0.5">{e.bankName || 'Ainda não vinculado'}</span>
+            </div>
+            <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200">
+              <span className="text-[10px] font-bold uppercase text-neutral-400 block">IBAN de Recebimento</span>
+              <span className="text-xs font-mono font-bold text-neutral-900 block mt-0.5 truncate">{e.iban || 'Por vincular'}</span>
             </div>
             <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200">
               <span className="text-[10px] font-bold uppercase text-neutral-400 block">Número do BI</span>
-              <span className="text-xs font-mono font-bold text-[#FF6A00] block mt-0.5">{e.idNumber}</span>
-            </div>
-            <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200">
-              <span className="text-[10px] font-bold uppercase text-neutral-400 block">Data de Nascimento</span>
-              <span className="text-xs font-bold text-neutral-900 block mt-0.5">{e.birthDate || '14/09/1995'}</span>
+              <span className="text-xs font-mono font-bold text-[#FF6A00] block mt-0.5">{e.idNumber || 'Por vincular'}</span>
             </div>
             <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200">
               <span className="text-[10px] font-bold uppercase text-neutral-400 block">Província / Município</span>
@@ -2881,50 +3175,58 @@ dn=({currentUser:e,onNavigateToMarket:t})=>{let[n,r]=(0,_.useState)(`verificacao
 
           <div className="space-y-3 pt-2">
             <h4 className="text-xs font-black uppercase text-neutral-700 tracking-wider">
-              Fotografias Originais do Documento (Frente e Verso)
+              Fotografias do Bilhete de Identidade (Frente e Verso)
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-2">
                 <div className="text-xs font-bold text-neutral-600 flex items-center justify-between">
                   <span>Foto Frente do BI:</span>
-                  <span className="text-[10px] text-emerald-700 font-semibold">Validado</span>
+                  <span className={`text-[10px] font-semibold ${hasVerifiedIdentity(e) ? 'text-emerald-700' : 'text-neutral-500'}`}>
+                    {hasVerifiedIdentity(e) ? 'Validado' : e.idCardFront ? 'Submetido' : 'Pendente'}
+                  </span>
                 </div>
                 <div className="rounded-xl border-2 border-neutral-200 overflow-hidden bg-neutral-100 aspect-[16/10] relative group">
                   {e.idCardFront ? (
                     <img src={e.idCardFront} alt="Frente do BI" className="w-full h-full object-cover" />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-neutral-400 text-xs">Imagem não disponível</div>
+                    <div className="w-full h-full flex items-center justify-center text-neutral-400 text-xs">Ainda não enviada</div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => l('frente')}
-                    className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1 cursor-pointer"
-                  >
-                    <Eye className="w-4 h-4" />
-                    <span>Ampliar Imagem</span>
-                  </button>
+                  {e.idCardFront && (
+                    <button
+                      type="button"
+                      onClick={() => l('frente')}
+                      className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1 cursor-pointer"
+                    >
+                      <Eye className="w-4 h-4" />
+                      <span>Ampliar Imagem</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
               <div className="space-y-2">
                 <div className="text-xs font-bold text-neutral-600 flex items-center justify-between">
                   <span>Foto Verso do BI:</span>
-                  <span className="text-[10px] text-emerald-700 font-semibold">Validado</span>
+                  <span className={`text-[10px] font-semibold ${hasVerifiedIdentity(e) ? 'text-emerald-700' : 'text-neutral-500'}`}>
+                    {hasVerifiedIdentity(e) ? 'Validado' : e.idCardBack ? 'Submetido' : 'Pendente'}
+                  </span>
                 </div>
                 <div className="rounded-xl border-2 border-neutral-200 overflow-hidden bg-neutral-100 aspect-[16/10] relative group">
                   {e.idCardBack ? (
                     <img src={e.idCardBack} alt="Verso do BI" className="w-full h-full object-cover" />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-neutral-400 text-xs">Imagem não disponível</div>
+                    <div className="w-full h-full flex items-center justify-center text-neutral-400 text-xs">Ainda não enviada</div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => l('verso')}
-                    className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1 cursor-pointer"
-                  >
-                    <Eye className="w-4 h-4" />
-                    <span>Ampliar Imagem</span>
-                  </button>
+                  {e.idCardBack && (
+                    <button
+                      type="button"
+                      onClick={() => l('verso')}
+                      className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1 cursor-pointer"
+                    >
+                      <Eye className="w-4 h-4" />
+                      <span>Ampliar Imagem</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2968,7 +3270,7 @@ dn=({currentUser:e,onNavigateToMarket:t})=>{let[n,r]=(0,_.useState)(`verificacao
   (0,_.useEffect)(()=>{ae();try{if(typeof window!=='undefined'){let params=new URLSearchParams(window.location.search);let ref=(params.get('ref')||'').trim().toUpperCase();if(ref){localStorage.setItem('baba_ref_code',ref);}}}catch{}},[]);let[authReady,setAuthReady]=(0,_.useState)(()=>isAuthReady()),[e,t]=(0,_.useState)(()=>{if(!isOnboardingCompleted()){return null;}return se()}),[authMode,setAuthMode]=(0,_.useState)(()=>{if(!isOnboardingCompleted()){return 'presentation';}return null}),[purchaseNotice,setPurchaseNotice]=(0,_.useState)(null),[walletAction,setWalletAction]=(0,_.useState)(null),[walletInitialAmount,setWalletInitialAmount]=(0,_.useState)(50000),[,setCurrencyTick]=(0,_.useState)(0),[n,r]=(0,_.useState)(()=>e?{...N(e.id)}:null),[i,a]=(0,_.useState)(()=>me()),[o,s]=(0,_.useState)(()=>ve()),[c,l]=(0,_.useState)(()=>e?_e(e.id):[]),[u,d]=(0,_.useState)(()=>e?Fe(e.id):[]),[f,p]=(0,_.useState)(()=>e?Me(e.id):[]),[m,h]=(0,_.useState)(()=>{const cur=e;return isAdminUserRecord(cur)?'admin':'inicio';}),[g,v]=(0,_.useState)(void 0),[y,b]=(0,_.useState)(``),[x,S]=(0,_.useState)(!1),[C,w]=(0,_.useState)(!1),[T,E]=(0,_.useState)(!1),[D,ee]=(0,_.useState)([]),[te,ne]=(0,_.useState)(null),[inAppToast,setInAppToast]=(0,_.useState)(null),[isClientInfoOpen,setIsClientInfoOpen]=(0,_.useState)(false),[isInviteOpen,setIsInviteOpen]=(0,_.useState)(false),directBuyRef=(0,_.useRef)<((prod:any)=>void)|null>(null),O=(0,_.useCallback)(()=>{let u=se();if(u){if(isAdminUserRecord(u)){u={...u,role:'admin',accountStatus:'ativo'};setAuthMode(null);markOnboardingCompleted(true);}else{u={...u};}t(u);r({...N(u.id)});l(_e(u.id));d(Fe(u.id));p(Me(u.id));}else{t(null);}a(me());s(ve());},[]);(0,_.useEffect)(()=>{const unsub=subscribeAuthReady(ready=>{setAuthReady(ready);if(ready){O();if(isAdminUserRecord(se())){h('admin');}}});return ()=>unsub();},[O]);(0,_.useEffect)(()=>{let onDb=()=>{O()};let onVis=()=>{if(document.visibilityState==='visible'){O();}};window.addEventListener(re,onDb);document.addEventListener('visibilitychange',onVis);let curHandler=()=>setCurrencyTick(t=>t+1);window.addEventListener("baba_currency_change",curHandler);return()=>{window.removeEventListener(re,onDb);document.removeEventListener('visibilitychange',onVis);window.removeEventListener("baba_currency_change",curHandler)}},[O]);(0,_.useEffect)(()=>{let handler=(ev:any)=>{if(ev.detail?.msg){setInAppToast({msg:ev.detail.msg,type:ev.detail.type||'error'});}};window.addEventListener('baba_in_app_notification',handler);let openInviteHandler=()=>{h('convidar');v(void 0);};window.addEventListener('baba_open_invite_modal',openInviteHandler);let buyAfterHandler=(ev:any)=>{if(ev?.detail?.product&&directBuyRef.current){directBuyRef.current(ev.detail.product);}};window.addEventListener('baba_buy_after_deposit',buyAfterHandler);return()=>{window.removeEventListener('baba_in_app_notification',handler);window.removeEventListener('baba_open_invite_modal',openInviteHandler);window.removeEventListener('baba_buy_after_deposit',buyAfterHandler);};},[]);(0,_.useEffect)(()=>{if(inAppToast){let t=setTimeout(()=>setInAppToast(null),3500);return()=>clearTimeout(t);}},[inAppToast]);
   if (showSplash) {
     return (
-      <div className="fixed inset-0 z-[99999] w-screen h-screen bg-[#FF6600] flex items-center justify-center overflow-hidden select-none">
+      <div className="fixed inset-0 z-[99999] w-screen h-screen bg-[#FF6400] flex items-center justify-center overflow-hidden select-none">
         <img
           src="/assets/aistudio/IMG_4197_16a964eb.jpeg"
           alt="BABA SHOPPING"

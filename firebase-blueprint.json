@@ -20,7 +20,7 @@
     },
     "User": {
       "title": "User",
-      "description": "Utilizador da plataforma BABA SHOPPING e estado da validação de Bilhete (KYC)",
+      "description": "Utilizador da plataforma BABA SHOPPING e estado do vínculo bancário com Bilhete de Identidade (KYC)",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -35,10 +35,17 @@
         "birthDate": { "type": "string" },
         "idCardFront": { "type": "string" },
         "idCardBack": { "type": "string" },
+        "bankName": { "type": "string" },
+        "iban": { "type": "string" },
+        "accountHolder": { "type": "string" },
+        "bankLinkStatus": { "type": "string", "enum": ["nao_vinculada", "em_analise", "aprovada", "rejeitada"] },
+        "bankLinkedAt": { "type": "string" },
+        "bankRejectionReason": { "type": "string" },
         "rejectionReason": { "type": "string" },
         "suspensionReason": { "type": "string" },
         "referralRewardPaid": { "type": "boolean" },
         "verifiedAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
         "createdAt": { "type": "string" }
       },
       "required": ["id", "name", "email", "role", "accountStatus"]

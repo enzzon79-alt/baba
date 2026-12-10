@@ -160,8 +160,8 @@ export const InviteFriendsView: React.FC<InviteFriendsViewProps> = ({
               <span className="w-5 h-5 rounded-full bg-[#FF6A00] text-white flex items-center justify-center text-[10px] font-black">
                 2
               </span>
-              <p className="font-bold text-neutral-900 leading-snug">Amigo Valida o BI</p>
-              <p className="text-[11px] text-neutral-500 leading-tight">O teu amigo cria conta e envia o seu BI para validação do Administrador.</p>
+              <p className="font-bold text-neutral-900 leading-snug">Amigo Valida Banco &amp; BI</p>
+              <p className="text-[11px] text-neutral-500 leading-tight">O teu amigo cria conta e valida o BI ao vincular a sua conta bancária para recebimento.</p>
             </div>
             <div className="p-3 rounded-xl bg-white border border-orange-100 space-y-1">
               <span className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-[10px] font-black">
@@ -324,7 +324,7 @@ export const InviteFriendsView: React.FC<InviteFriendsViewProps> = ({
                     <div className="min-w-0">
                       <p className="font-bold text-neutral-900 truncate">{r.invitedName}</p>
                       <p className="text-[10px] text-neutral-400 font-mono">
-                        BI: {r.idNumber || 'Pendente'} · {r.invitedProvince || 'Angola'}
+                        BI: {r.idNumber || 'Por vincular'} · {r.invitedProvince || 'Angola'}
                       </p>
                     </div>
                   </div>

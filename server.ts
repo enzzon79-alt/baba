@@ -12,7 +12,18 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function getCliArg(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  if (idx !== -1 && idx + 1 < process.argv.length) {
+    return process.argv[idx + 1];
+  }
+  const prefix = `${flag}=`;
+  const eqArg = process.argv.find(a => a.startsWith(prefix));
+  return eqArg ? eqArg.slice(prefix.length) : undefined;
+}
+
+const PORT = Number(getCliArg('--port') || process.env.PORT) || 3000;
+const HOST = getCliArg('--host') || process.env.HOST || '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 function extractBearerToken(req: Request): string {
@@ -111,6 +122,7 @@ async function startServer(): Promise<void> {
   });
 
   const httpServer = http.createServer(app);
+  let viteServer: { close: () => Promise<void> } | null = null;
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -122,6 +134,7 @@ async function startServer(): Promise<void> {
       },
       appType: 'spa'
     });
+    viteServer = vite;
     app.use(vite.middlewares);
   } else {
     const distDir = path.join(__dirname, 'dist');
@@ -131,10 +144,28 @@ async function startServer(): Promise<void> {
     });
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`BABA SHOPPING server running on http://0.0.0.0:${PORT}`);
+  httpServer.on('error', err => {
+    console.error('HTTP server error:', err);
+    process.exit(1);
   });
+
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`BABA SHOPPING server running on http://${HOST}:${PORT}`);
+  });
+
+  const shutdown = async () => {
+    try {
+      if (viteServer) await viteServer.close();
+    } catch {}
+    httpServer.close(() => process.exit(0));
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
+
+process.on('unhandledRejection', reason => {
+  console.error('Unhandled server rejection:', reason);
+});
 
 startServer().catch(err => {
   console.error('Failed to start server:', err);

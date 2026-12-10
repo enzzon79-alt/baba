@@ -82,7 +82,7 @@ service cloud.firestore {
       );
     }
 
-    // Contas de utilizadores e validação de Bilhete de Identidade (KYC)
+    // Contas de utilizadores e vínculo bancário com Bilhete de Identidade (KYC)
     match /users/{userId} {
       allow get, list: if isOwner(userId) || isAdmin();
       allow create: if isAdmin() || (
@@ -91,16 +91,37 @@ service cloud.firestore {
         isValidString(request.resource.data.name, 2, 120) &&
         isValidString(request.resource.data.email, 3, 160) &&
         request.resource.data.role == 'client' &&
-        request.resource.data.accountStatus == 'em_processamento'
+        (
+          request.resource.data.accountStatus == 'ativo' ||
+          request.resource.data.accountStatus == 'em_processamento'
+        ) &&
+        (
+          !('bankLinkStatus' in request.resource.data) ||
+          request.resource.data.bankLinkStatus == 'nao_vinculada'
+        )
       );
       allow update: if isAdmin() || (
         isOwner(userId) &&
         request.resource.data.role == resource.data.role &&
-        request.resource.data.accountStatus != 'ativo' &&
+        resource.data.accountStatus != 'suspenso' &&
+        (
+          request.resource.data.accountStatus == resource.data.accountStatus ||
+          request.resource.data.accountStatus == 'em_processamento'
+        ) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['bankLinkStatus']) ||
+          request.resource.data.bankLinkStatus == 'em_analise'
+        ) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'idCardFront',
           'idCardBack',
           'idNumber',
+          'bankName',
+          'iban',
+          'accountHolder',
+          'bankLinkStatus',
+          'bankLinkedAt',
+          'bankRejectionReason',
           'accountStatus',
           'rejectionReason',
           'province',

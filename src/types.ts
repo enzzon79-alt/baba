@@ -1,5 +1,6 @@
 export type UserRole = 'admin' | 'client';
 export type AccountStatus = 'ativo' | 'em_processamento' | 'rejeitado' | 'suspenso';
+export type BankLinkStatus = 'nao_vinculada' | 'em_analise' | 'aprovada' | 'rejeitada';
 
 export interface User {
   id: string;
@@ -15,11 +16,18 @@ export interface User {
   password?: string;
   idCardFront?: string;
   idCardBack?: string;
+  bankName?: string;
+  iban?: string;
+  accountHolder?: string;
+  bankLinkStatus?: BankLinkStatus;
+  bankLinkedAt?: string;
+  bankRejectionReason?: string;
   rejectionReason?: string;
   suspensionReason?: string;
   referredBy?: string;
   referralRewardPaid?: boolean;
   verifiedAt?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -255,6 +263,7 @@ export interface WithdrawalRequest {
   bankName: string;
   iban: string;
   accountHolder: string;
+  idNumber?: string;
   status: 'pendente' | 'processado' | 'rejeitado';
   rejectionReason?: string;
   createdAt: string;
