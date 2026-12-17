@@ -53,7 +53,7 @@ import {
 export const DB_STATE_EVENT = 'baba_db_state_changed';
 export const ADMIN_UID = 'oYHKf9Uvp5Sm0aPyUefjM8aNrrK2';
 export const MIN_WITHDRAWAL_AMOUNT = 0;
-export const MANAGER_WHATSAPP_URL = 'https://wa.me/message/5PX4UXG45HOCM1';
+export const MANAGER_WHATSAPP_URL = 'https://wa.me/message/KFVI2PW45DGBB1';
 export const DISCUSSION_GROUP_URL = 'https://chat.whatsapp.com/HtWFCWgt4pmGHOUUphl9zk?s=cl&p=i&mlu=0';
 
 const ONBOARDING_PREF_KEY = 'baba_onboarding_completed';
