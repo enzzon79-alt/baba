@@ -18,10 +18,19 @@ import {
   Check,
   Clock,
   AlertCircle,
-  Building2
+  Building2,
+  MessageSquare,
+  ExternalLink
 } from 'lucide-react';
 import { User as UserType } from '../types';
-import { formatKz, hasVerifiedIdentity, hasVerifiedBankAccount } from '../services/db';
+import {
+  formatKz,
+  hasVerifiedIdentity,
+  hasVerifiedBankAccount,
+  MANAGER_WHATSAPP_URL,
+  DISCUSSION_GROUP_URL,
+  hasUserApprovedDeposit
+} from '../services/db';
 import { copyTextToClipboard } from '../utils/image';
 
 interface ClientInfoModalProps {
@@ -35,6 +44,7 @@ interface ClientInfoModalProps {
   onNavigateToWallet: () => void;
   onNavigateToProducts: () => void;
   onOpenAdmin?: () => void;
+  onGroupAccessDenied?: () => void;
 }
 
 export const ClientInfoModal: React.FC<ClientInfoModalProps> = ({
@@ -47,7 +57,8 @@ export const ClientInfoModal: React.FC<ClientInfoModalProps> = ({
   onOpenInvite,
   onNavigateToWallet,
   onNavigateToProducts,
-  onOpenAdmin
+  onOpenAdmin,
+  onGroupAccessDenied
 }) => {
   const [copiedId, setCopiedId] = useState(false);
 
@@ -317,6 +328,80 @@ export const ClientInfoModal: React.FC<ClientInfoModalProps> = ({
                 Gerir artigos adquiridos e vendas no mercado.
               </p>
             </button>
+          </div>
+
+          {/* Apoio ao Cliente & Comunidade WhatsApp */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <a
+              href={MANAGER_WHATSAPP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="p-3 rounded-xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200 text-left transition-colors flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-emerald-800 font-black text-xs mb-0.5">
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                  <span>Gerente</span>
+                </div>
+                <p className="text-[11px] text-emerald-900/75 leading-tight truncate">
+                  Atendimento direto no WhatsApp
+                </p>
+              </div>
+              <ExternalLink className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+            </a>
+
+            {hasUserApprovedDeposit(currentUser.id) ? (
+              <a
+                href={DISCUSSION_GROUP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-3 rounded-xl bg-teal-50 hover:bg-teal-100/80 border border-teal-200 text-left transition-colors flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-teal-900 font-black text-xs mb-0.5">
+                    <Users className="w-3.5 h-3.5 shrink-0 text-teal-700" />
+                    <span>Grupo de Discussão</span>
+                  </div>
+                  <p className="text-[11px] text-teal-800/80 leading-tight truncate">
+                    Acesso liberado · Abrir WhatsApp
+                  </p>
+                </div>
+                <ExternalLink className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  if (onGroupAccessDenied) {
+                    onGroupAccessDenied();
+                  } else if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('baba_group_access_denied'));
+                  }
+                }}
+                className="p-3 rounded-xl bg-neutral-100 hover:bg-red-50/70 border border-neutral-300 hover:border-red-300 text-left transition-colors cursor-pointer flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-neutral-900 font-black text-xs mb-0.5">
+                    <Users className="w-3.5 h-3.5 shrink-0 text-neutral-600" />
+                    <span>Grupo de Discussão</span>
+                    <span
+                      className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0"
+                      title="Bloqueado até ao primeiro investimento"
+                    >
+                      <X className="w-2.5 h-2.5 stroke-[3]" />
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-neutral-600 leading-tight truncate">
+                    Não abre até ao 1º investimento / depósito
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-0.5 text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-200 shrink-0">
+                  <X className="w-2.5 h-2.5 stroke-[3]" />
+                  <span>Bloqueado</span>
+                </span>
+              </button>
+            )}
           </div>
 
           {onOpenAdmin && (

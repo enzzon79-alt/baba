@@ -53,6 +53,8 @@ import {
 export const DB_STATE_EVENT = 'baba_db_state_changed';
 export const ADMIN_UID = 'oYHKf9Uvp5Sm0aPyUefjM8aNrrK2';
 export const MIN_WITHDRAWAL_AMOUNT = 0;
+export const MANAGER_WHATSAPP_URL = 'https://wa.me/message/5PX4UXG45HOCM1';
+export const DISCUSSION_GROUP_URL = 'https://chat.whatsapp.com/HtWFCWgt4pmGHOUUphl9zk?s=cl&p=i&mlu=0';
 
 const ONBOARDING_PREF_KEY = 'baba_onboarding_completed';
 
@@ -2159,6 +2161,24 @@ export function adjustUserBalance(
 // ==========================================
 export function getDeposits(): DepositRequest[] {
   return [...memoryDeposits];
+}
+
+export function hasUserApprovedDeposit(userId?: string | null): boolean {
+  if (!userId) return false;
+  const hasApprovedDep = memoryDeposits.some(
+    d => d.userId === userId && d.status === 'aprovado'
+  );
+  if (hasApprovedDep) return true;
+  return memoryTransactions.some(
+    t =>
+      t.userId === userId &&
+      t.type === 'carregamento' &&
+      t.status === 'confirmada' &&
+      t.id.startsWith('tx_dep_') &&
+      t.paymentMethod !== 'bonus_plataforma' &&
+      t.paymentMethod !== 'bonus_indicacao' &&
+      t.paymentMethod !== 'ajuste_administrativo'
+  );
 }
 
 export function getWithdrawals(): WithdrawalRequest[] {

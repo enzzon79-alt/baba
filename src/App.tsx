@@ -53,6 +53,7 @@ import {
   Copy,
   DollarSign,
   Dumbbell,
+  ExternalLink,
   Eye,
   FileText,
   Gift,
@@ -170,6 +171,16 @@ const showAppNotice = (msg: string, type: 'error' | 'success' = 'error') => {
   }
 };
 
+const openGroupAccessDeniedNotice = () => {
+  showAppNotice(
+    'Você não pode ter acesso ao grupo. O link do grupo tem um ✕ porque não abrirá até fazeres o teu primeiro investimento (pelo menos um depósito aprovado pelo Administrador).',
+    'error'
+  );
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('baba_group_access_denied'));
+  }
+};
+
 const parseFlexibleAmount = (raw: string | number): number => {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
   let cleaned = String(raw || '').trim().replace(/[^\d.,]/g, '');
@@ -260,7 +271,10 @@ import {
   subscribeAuthReady,
   linkBankAccountWithIdentity,
   hasVerifiedBankAccount,
-  hasVerifiedIdentity
+  hasVerifiedIdentity,
+  MANAGER_WHATSAPP_URL,
+  DISCUSSION_GROUP_URL,
+  hasUserApprovedDeposit
 } from './services/db';
 import { compressImageToDataUrl, readReceiptFileToDataUrl, copyTextToClipboard } from './utils/image';
 
@@ -480,6 +494,39 @@ en = ({
             >
               Perfil
             </button>
+            <a
+              href={MANAGER_WHATSAPP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors flex items-center gap-1"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Gerente</span>
+            </a>
+            {hasUserApprovedDeposit(e?.id) ? (
+              <a
+                href={DISCUSSION_GROUP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded-xl text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 transition-colors flex items-center gap-1"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Grupo</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={openGroupAccessDeniedNotice}
+                title="Grupo bloqueado até fazeres o primeiro investimento"
+                className="px-3 py-1.5 rounded-xl text-xs font-bold text-neutral-700 bg-neutral-100 hover:bg-red-50 border border-neutral-200 hover:border-red-300 transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <Users className="w-3.5 h-3.5 text-neutral-600" />
+                <span>Grupo</span>
+                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0">
+                  <X className="w-2.5 h-2.5 stroke-[3]" />
+                </span>
+              </button>
+            )}
             {isAdminUser && (
               <button
                 type="button"
@@ -641,6 +688,39 @@ en = ({
                 <Package className="w-3.5 h-3.5" />
                 <span>Meus Produtos</span>
               </button>
+              <a
+                href={MANAGER_WHATSAPP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-all flex items-center gap-1 bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/35 hover:text-white"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Gerente</span>
+              </a>
+              {hasUserApprovedDeposit(e?.id) ? (
+                <a
+                  href={DISCUSSION_GROUP_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-all flex items-center gap-1 bg-teal-600/25 text-teal-200 border border-teal-500/40 hover:bg-teal-600/40 hover:text-white"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Grupo</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openGroupAccessDeniedNotice}
+                  title="Grupo bloqueado até fazeres o primeiro investimento"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 bg-neutral-800 text-neutral-200 border border-neutral-700 hover:border-red-500/70 hover:text-white"
+                >
+                  <Users className="w-3.5 h-3.5 text-neutral-400" />
+                  <span>Grupo</span>
+                  <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0">
+                    <X className="w-2.5 h-2.5 stroke-[3]" />
+                  </span>
+                </button>
+              )}
               {isAdminUser && (
                 <button
                   type="button"
@@ -755,6 +835,39 @@ en = ({
             >
               Perfil
             </button>
+            <a
+              href={MANAGER_WHATSAPP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1 bg-emerald-600/25 text-emerald-300 border border-emerald-500/40"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Gerente</span>
+            </a>
+            {hasUserApprovedDeposit(e?.id) ? (
+              <a
+                href={DISCUSSION_GROUP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1 bg-teal-600/25 text-teal-200 border border-teal-500/40"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Grupo</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={openGroupAccessDeniedNotice}
+                title="Grupo bloqueado até fazeres o primeiro investimento"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer flex items-center gap-1.5 bg-neutral-800 text-neutral-200 border border-neutral-700 hover:border-red-500/70"
+              >
+                <Users className="w-3.5 h-3.5 text-neutral-400" />
+                <span>Grupo</span>
+                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0">
+                  <X className="w-2.5 h-2.5 stroke-[3]" />
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -980,22 +1093,59 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
                 </div>
               </div>
               {i&&(
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={()=>i(`meus_produtos`)}
-                    className="flex-1 py-2 px-3 rounded-xl bg-[#FF6A00] hover:bg-[#FF5000] text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <Package className="w-3.5 h-3.5"/>
-                    <span>Meus Produtos</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={()=>i(`carteira`)}
-                    className="py-2 px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-amber-300 font-bold text-xs cursor-pointer transition-colors"
-                  >
-                    Carteira
-                  </button>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={()=>i(`meus_produtos`)}
+                      className="flex-1 py-2 px-3 rounded-xl bg-[#FF6A00] hover:bg-[#FF5000] text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Package className="w-3.5 h-3.5"/>
+                      <span>Meus Produtos</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={()=>i(`carteira`)}
+                      className="py-2 px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-amber-300 font-bold text-xs cursor-pointer transition-colors"
+                    >
+                      Carteira
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <a
+                      href={MANAGER_WHATSAPP_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="py-2 px-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0"/>
+                      <span className="truncate">Gerente</span>
+                    </a>
+                    {hasUserApprovedDeposit(n?.id)?(
+                      <a
+                        href={DISCUSSION_GROUP_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="py-2 px-2.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/35 border border-teal-500/40 text-teal-200 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Users className="w-3.5 h-3.5 shrink-0"/>
+                        <span className="truncate">Grupo</span>
+                      </a>
+                    ):(
+                      <button
+                        type="button"
+                        onClick={openGroupAccessDeniedNotice}
+                        title="Grupo bloqueado até fazeres o primeiro investimento"
+                        className="py-2 px-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 hover:border-red-500/70 text-neutral-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Users className="w-3.5 h-3.5 text-neutral-400 shrink-0"/>
+                        <span className="truncate">Grupo</span>
+                        <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0">
+                          <X className="w-2.5 h-2.5 stroke-[3]"/>
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -2967,6 +3117,69 @@ dn=({currentUser:e,onNavigateToMarket:t})=>{let[n,r]=(0,_.useState)(`verificacao
                 </div>
                 <ChevronRight className="w-4 h-4 text-neutral-400" />
               </button>
+
+              <a
+                href={MANAGER_WHATSAPP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full p-3 rounded-xl border border-emerald-200 hover:border-emerald-400 bg-emerald-50/70 hover:bg-emerald-50 flex items-center justify-between transition-all text-left"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <MessageSquare className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-emerald-950">Falar com o Gerente (WhatsApp)</div>
+                    <div className="text-[11px] text-emerald-800/80">Suporte direto oficial da BABA SHOPPING</div>
+                  </div>
+                </div>
+                <ExternalLink className="w-4 h-4 text-emerald-700 shrink-0" />
+              </a>
+
+              {hasUserApprovedDeposit(e?.id) ? (
+                <a
+                  href={DISCUSSION_GROUP_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full p-3 rounded-xl border border-teal-200 hover:border-teal-400 bg-teal-50/70 hover:bg-teal-50 flex items-center justify-between transition-all text-left"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-teal-600 text-white flex items-center justify-center shrink-0">
+                      <Users className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-teal-950">Grupo de Discussão (WhatsApp)</div>
+                      <div className="text-[11px] text-teal-800/80">Acesso liberado após depósito aprovado</div>
+                    </div>
+                  </div>
+                  <ExternalLink className="w-4 h-4 text-teal-700 shrink-0" />
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openGroupAccessDeniedNotice}
+                  className="w-full p-3 rounded-xl border border-neutral-200 hover:border-red-300 bg-neutral-50 hover:bg-red-50/50 flex items-center justify-between transition-all cursor-pointer text-left"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-red-600 text-white flex items-center justify-center shrink-0">
+                      <X className="w-4 h-4 stroke-[3]" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-neutral-900 flex items-center gap-1.5">
+                        <span>Grupo de Discussão (WhatsApp)</span>
+                        <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0">
+                          <X className="w-2.5 h-2.5 stroke-[3]" />
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-neutral-500">Não abre até fazeres o teu 1º investimento (depósito aprovado pelo Adm)</div>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-0.5 text-[10px] font-black uppercase px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-200 shrink-0">
+                    <X className="w-3 h-3 stroke-[3]" />
+                    <span>Bloqueado</span>
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -3179,7 +3392,7 @@ dn=({currentUser:e,onNavigateToMarket:t})=>{let[n,r]=(0,_.useState)(`verificacao
     const timer = setTimeout(() => setShowSplash(false), 3000);
     return () => clearTimeout(timer);
   }, []);
-  (0,_.useEffect)(()=>{ae();try{if(typeof window!=='undefined'){let params=new URLSearchParams(window.location.search);let ref=(params.get('ref')||'').trim().toUpperCase();if(ref){localStorage.setItem('baba_ref_code',ref);}}}catch{}},[]);let[authReady,setAuthReady]=(0,_.useState)(()=>isAuthReady()),[e,t]=(0,_.useState)(()=>{if(!isOnboardingCompleted()){return null;}return se()}),[authMode,setAuthMode]=(0,_.useState)(()=>{if(!isOnboardingCompleted()){return 'presentation';}return null}),[purchaseNotice,setPurchaseNotice]=(0,_.useState)(null),[walletAction,setWalletAction]=(0,_.useState)(null),[walletInitialAmount,setWalletInitialAmount]=(0,_.useState)(50000),[,setCurrencyTick]=(0,_.useState)(0),[n,r]=(0,_.useState)(()=>e?{...N(e.id)}:null),[i,a]=(0,_.useState)(()=>me()),[o,s]=(0,_.useState)(()=>ve()),[c,l]=(0,_.useState)(()=>e?_e(e.id):[]),[u,d]=(0,_.useState)(()=>e?Fe(e.id):[]),[f,p]=(0,_.useState)(()=>e?Me(e.id):[]),[m,h]=(0,_.useState)(()=>{const cur=e;return isAdminUserRecord(cur)?'admin':'inicio';}),[g,v]=(0,_.useState)(void 0),[y,b]=(0,_.useState)(``),[x,S]=(0,_.useState)(!1),[C,w]=(0,_.useState)(!1),[T,E]=(0,_.useState)(!1),[D,ee]=(0,_.useState)([]),[te,ne]=(0,_.useState)(null),[inAppToast,setInAppToast]=(0,_.useState)(null),[isClientInfoOpen,setIsClientInfoOpen]=(0,_.useState)(false),[isInviteOpen,setIsInviteOpen]=(0,_.useState)(false),directBuyRef=(0,_.useRef)<((prod:any)=>void)|null>(null),O=(0,_.useCallback)(()=>{let u=se();if(u){if(isAdminUserRecord(u)){u={...u,role:'admin',accountStatus:'ativo'};setAuthMode(null);markOnboardingCompleted(true);}else{u={...u};}t(u);r({...N(u.id)});l(_e(u.id));d(Fe(u.id));p(Me(u.id));}else{t(null);}a(me());s(ve());},[]);(0,_.useEffect)(()=>{const unsub=subscribeAuthReady(ready=>{setAuthReady(ready);if(ready){O();if(isAdminUserRecord(se())){h('admin');}}});return ()=>unsub();},[O]);(0,_.useEffect)(()=>{let onDb=()=>{O()};let onVis=()=>{if(document.visibilityState==='visible'){O();}};window.addEventListener(re,onDb);document.addEventListener('visibilitychange',onVis);let curHandler=()=>setCurrencyTick(t=>t+1);window.addEventListener("baba_currency_change",curHandler);return()=>{window.removeEventListener(re,onDb);document.removeEventListener('visibilitychange',onVis);window.removeEventListener("baba_currency_change",curHandler)}},[O]);(0,_.useEffect)(()=>{let handler=(ev:any)=>{if(ev.detail?.msg){setInAppToast({msg:ev.detail.msg,type:ev.detail.type||'error'});}};window.addEventListener('baba_in_app_notification',handler);let openInviteHandler=()=>{h('convidar');v(void 0);};window.addEventListener('baba_open_invite_modal',openInviteHandler);let buyAfterHandler=(ev:any)=>{if(ev?.detail?.product&&directBuyRef.current){directBuyRef.current(ev.detail.product);}};window.addEventListener('baba_buy_after_deposit',buyAfterHandler);return()=>{window.removeEventListener('baba_in_app_notification',handler);window.removeEventListener('baba_open_invite_modal',openInviteHandler);window.removeEventListener('baba_buy_after_deposit',buyAfterHandler);};},[]);(0,_.useEffect)(()=>{if(inAppToast){let t=setTimeout(()=>setInAppToast(null),3500);return()=>clearTimeout(t);}},[inAppToast]);
+  (0,_.useEffect)(()=>{ae();try{if(typeof window!=='undefined'){let params=new URLSearchParams(window.location.search);let ref=(params.get('ref')||'').trim().toUpperCase();if(ref){localStorage.setItem('baba_ref_code',ref);}}}catch{}},[]);let[authReady,setAuthReady]=(0,_.useState)(()=>isAuthReady()),[e,t]=(0,_.useState)(()=>{if(!isOnboardingCompleted()){return null;}return se()}),[authMode,setAuthMode]=(0,_.useState)(()=>{if(!isOnboardingCompleted()){return 'presentation';}return null}),[purchaseNotice,setPurchaseNotice]=(0,_.useState)(null),[walletAction,setWalletAction]=(0,_.useState)(null),[walletInitialAmount,setWalletInitialAmount]=(0,_.useState)(50000),[,setCurrencyTick]=(0,_.useState)(0),[n,r]=(0,_.useState)(()=>e?{...N(e.id)}:null),[i,a]=(0,_.useState)(()=>me()),[o,s]=(0,_.useState)(()=>ve()),[c,l]=(0,_.useState)(()=>e?_e(e.id):[]),[u,d]=(0,_.useState)(()=>e?Fe(e.id):[]),[f,p]=(0,_.useState)(()=>e?Me(e.id):[]),[m,h]=(0,_.useState)(()=>{const cur=e;return isAdminUserRecord(cur)?'admin':'inicio';}),[g,v]=(0,_.useState)(void 0),[y,b]=(0,_.useState)(``),[x,S]=(0,_.useState)(!1),[C,w]=(0,_.useState)(!1),[T,E]=(0,_.useState)(!1),[D,ee]=(0,_.useState)([]),[te,ne]=(0,_.useState)(null),[inAppToast,setInAppToast]=(0,_.useState)(null),[isClientInfoOpen,setIsClientInfoOpen]=(0,_.useState)(false),[isInviteOpen,setIsInviteOpen]=(0,_.useState)(false),[groupDeniedModalOpen,setGroupDeniedModalOpen]=(0,_.useState)(false),directBuyRef=(0,_.useRef)<((prod:any)=>void)|null>(null),O=(0,_.useCallback)(()=>{let u=se();if(u){if(isAdminUserRecord(u)){u={...u,role:'admin',accountStatus:'ativo'};setAuthMode(null);markOnboardingCompleted(true);}else{u={...u};}t(u);r({...N(u.id)});l(_e(u.id));d(Fe(u.id));p(Me(u.id));}else{t(null);}a(me());s(ve());},[]);(0,_.useEffect)(()=>{const unsub=subscribeAuthReady(ready=>{setAuthReady(ready);if(ready){O();if(isAdminUserRecord(se())){h('admin');}}});return ()=>unsub();},[O]);(0,_.useEffect)(()=>{let onDb=()=>{O()};let onVis=()=>{if(document.visibilityState==='visible'){O();}};window.addEventListener(re,onDb);document.addEventListener('visibilitychange',onVis);let curHandler=()=>setCurrencyTick(t=>t+1);window.addEventListener("baba_currency_change",curHandler);return()=>{window.removeEventListener(re,onDb);document.removeEventListener('visibilitychange',onVis);window.removeEventListener("baba_currency_change",curHandler)}},[O]);(0,_.useEffect)(()=>{let handler=(ev:any)=>{if(ev.detail?.msg){setInAppToast({msg:ev.detail.msg,type:ev.detail.type||'error'});}};window.addEventListener('baba_in_app_notification',handler);let openInviteHandler=()=>{h('convidar');v(void 0);};window.addEventListener('baba_open_invite_modal',openInviteHandler);let buyAfterHandler=(ev:any)=>{if(ev?.detail?.product&&directBuyRef.current){directBuyRef.current(ev.detail.product);}};window.addEventListener('baba_buy_after_deposit',buyAfterHandler);let groupDeniedHandler=()=>{setGroupDeniedModalOpen(true);};window.addEventListener('baba_group_access_denied',groupDeniedHandler);return()=>{window.removeEventListener('baba_in_app_notification',handler);window.removeEventListener('baba_open_invite_modal',openInviteHandler);window.removeEventListener('baba_buy_after_deposit',buyAfterHandler);window.removeEventListener('baba_group_access_denied',groupDeniedHandler);};},[]);(0,_.useEffect)(()=>{if(inAppToast){let t=setTimeout(()=>setInAppToast(null),3500);return()=>clearTimeout(t);}},[inAppToast]);
   if (showSplash) {
     return (
       <div className="fixed inset-0 z-[99999] w-screen h-screen bg-[#FF6400] flex items-center justify-center overflow-hidden select-none">
@@ -3359,12 +3572,12 @@ return(
     </main>
 
     {inAppToast&&(
-      <div className={`fixed top-3 left-3 right-3 sm:left-auto sm:top-5 sm:right-5 z-[9999] sm:max-w-sm w-auto sm:w-full bg-white border-2 ${inAppToast.type===`error`?`border-red-500 shadow-red-500/20`:`border-emerald-500 shadow-emerald-500/20`} shadow-2xl rounded-2xl p-4 flex items-center justify-between gap-3 animate-fadeIn`}>
-        <div className="flex items-center gap-2.5 min-w-0">
-          {inAppToast.type===`error`?<AlertCircle className="w-5 h-5 text-red-600 shrink-0"/>:<CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0"/>}
-          <span className="text-xs font-bold text-neutral-900 truncate">{inAppToast.msg}</span>
+      <div className={`fixed top-3 left-3 right-3 sm:left-auto sm:top-5 sm:right-5 z-[9999] sm:max-w-md w-auto sm:w-full bg-white border-2 ${inAppToast.type===`error`?`border-red-500 shadow-red-500/20`:`border-emerald-500 shadow-emerald-500/20`} shadow-2xl rounded-2xl p-4 flex items-start justify-between gap-3 animate-fadeIn`}>
+        <div className="flex items-start gap-2.5 min-w-0">
+          {inAppToast.type===`error`?<AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5"/>:<CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5"/>}
+          <span className="text-xs font-bold text-neutral-900 leading-snug break-words">{inAppToast.msg}</span>
         </div>
-        <button type="button" onClick={()=>setInAppToast(null)} className="text-neutral-400 hover:text-neutral-700 text-xs font-bold p-1 cursor-pointer">
+        <button type="button" onClick={()=>setInAppToast(null)} className="text-neutral-400 hover:text-neutral-700 text-xs font-bold p-1 cursor-pointer shrink-0">
           ✕
         </button>
       </div>
@@ -3373,9 +3586,56 @@ return(
     <BottomNavBar activeTab={m} setActiveTab={tab=>{h(tab);v(void 0);}} unreadCount={fe} onOpenInvite={()=>{h(`convidar`);v(void 0);}} isAdmin={isAdminUser}/>
     <NotificationsDrawer isOpen={x} onClose={()=>S(!1)} notifications={u} userId={e.id} onNavigate={de}/>
     <CartDrawer isOpen={C} onClose={()=>w(!1)} items={D} onUpdateQuantity={A} onRemoveItem={oe} onClearCart={le} currentUser={e} wallet={n} onSuccessOrder={ue} onTopUpWallet={()=>{w(!1);h(`carteira`);}} onNotice={setPurchaseNotice}/>
-    <ClientInfoModal isOpen={isClientInfoOpen} onClose={()=>setIsClientInfoOpen(!1)} currentUser={e} wallet={n} onLogout={handleLogout} onSwitchAccount={()=>{setIsClientInfoOpen(!1);setAuthMode(`login`);}} onOpenInvite={()=>{setIsClientInfoOpen(!1);h(`convidar`);v(void 0);}} onNavigateToWallet={()=>{setIsClientInfoOpen(!1);h(`carteira`);}} onNavigateToProducts={()=>{setIsClientInfoOpen(!1);h(`meus_produtos`);}} onOpenAdmin={isAdminUser?()=>{setIsClientInfoOpen(!1);h(`admin`);v(void 0);}:undefined}/>
+    <ClientInfoModal isOpen={isClientInfoOpen} onClose={()=>setIsClientInfoOpen(!1)} currentUser={e} wallet={n} onLogout={handleLogout} onSwitchAccount={()=>{setIsClientInfoOpen(!1);setAuthMode(`login`);}} onOpenInvite={()=>{setIsClientInfoOpen(!1);h(`convidar`);v(void 0);}} onNavigateToWallet={()=>{setIsClientInfoOpen(!1);h(`carteira`);}} onNavigateToProducts={()=>{setIsClientInfoOpen(!1);h(`meus_produtos`);}} onOpenAdmin={isAdminUser?()=>{setIsClientInfoOpen(!1);h(`admin`);v(void 0);}:undefined} onGroupAccessDenied={openGroupAccessDeniedNotice}/>
     <InviteFriendsModal isOpen={isInviteOpen} onClose={()=>setIsInviteOpen(!1)} currentUser={e} onNavigateToWallet={()=>{setIsInviteOpen(!1);h(`carteira`);}}/>
     <PurchaseNoticeModal notice={purchaseNotice} onClose={()=>setPurchaseNotice(null)} onNavigateToWallet={()=>{setPurchaseNotice(null);h(`carteira`);}} onNavigateToMyProducts={()=>{setPurchaseNotice(null);h(`meus_produtos`);}} onQuickDeposit={handleQuickDepositAndBuy} onDepositAndBuy={handleDepositAndBuy} onNavigateToDeposit={amount=>{setPurchaseNotice(null);setWalletAction(`deposit`);if(amount&&amount>0)setWalletInitialAmount(amount);h(`carteira`);}} currentUser={e}/>
+    {groupDeniedModalOpen&&(
+      <div className="fixed inset-0 z-[9998] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn" onClick={()=>setGroupDeniedModalOpen(false)}>
+        <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-orange-200 text-center space-y-4 animate-scaleUp" onClick={ev=>ev.stopPropagation()}>
+          <div className="w-16 h-16 rounded-2xl bg-red-100 border border-red-200 text-red-600 mx-auto flex items-center justify-center">
+            <X className="w-9 h-9 stroke-[3]"/>
+          </div>
+          <div className="space-y-2">
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-red-50 text-red-700 border border-red-200 text-[11px] font-black uppercase tracking-wider">
+              <X className="w-3 h-3 stroke-[3]"/>
+              <span>Link do Grupo Bloqueado</span>
+            </span>
+            <h3 className="text-lg font-black text-neutral-950">
+              Você não pode ter acesso ao grupo
+            </h3>
+            <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">
+              O link do <strong>Grupo de Discussão</strong> está marcado com <strong className="text-red-600">✕</strong> e não abrirá até fazeres o teu <strong>primeiro investimento</strong> (pelo menos <strong>um depósito aprovado pelo Administrador</strong>).
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 pt-1">
+            <button
+              type="button"
+              onClick={()=>{setGroupDeniedModalOpen(false);setWalletAction(`deposit`);h(`carteira`);v(void 0);}}
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#FF6A00] to-[#FF5000] hover:from-[#FF5000] hover:to-[#E03A00] text-white font-black text-xs shadow-md transition-all cursor-pointer"
+            >
+              Fazer Depósito na Carteira
+            </button>
+            <a
+              href={MANAGER_WHATSAPP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={()=>setGroupDeniedModalOpen(false)}
+              className="w-full py-2.5 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <MessageSquare className="w-3.5 h-3.5"/>
+              <span>Falar com o Gerente no WhatsApp</span>
+            </a>
+            <button
+              type="button"
+              onClick={()=>setGroupDeniedModalOpen(false)}
+              className="w-full py-2.5 px-4 rounded-xl border border-neutral-300 hover:bg-neutral-50 text-neutral-700 font-bold text-xs transition-colors cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     {te&&(
       <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
         <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-neutral-200 text-center space-y-4">
