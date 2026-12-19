@@ -455,7 +455,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       Bónus Inicial de Boas-Vindas de 500,00 Kz
                     </h4>
                     <p className="text-xs text-neutral-600">
-                      Creditado automaticamente na tua carteira digital assim que criares a tua conta.
+                      Creditado automaticamente na tua carteira para compras na plataforma (não disponível para saque).
                     </p>
                   </div>
                 </div>

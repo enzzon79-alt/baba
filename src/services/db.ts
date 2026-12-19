@@ -53,6 +53,7 @@ import {
 export const DB_STATE_EVENT = 'baba_db_state_changed';
 export const ADMIN_UID = 'oYHKf9Uvp5Sm0aPyUefjM8aNrrK2';
 export const MIN_WITHDRAWAL_AMOUNT = 0;
+export const WELCOME_BONUS_AMOUNT = 500;
 export const MANAGER_WHATSAPP_URL = 'https://wa.me/message/KFVI2PW45DGBB1';
 export const DISCUSSION_GROUP_URL = 'https://chat.whatsapp.com/HtWFCWgt4pmGHOUUphl9zk?s=cl&p=i&mlu=0';
 
@@ -1405,10 +1406,10 @@ export async function registerUser(
 
     const initialWallet: Wallet = {
       userId: createdUid,
-      availableBalance: 500,
+      availableBalance: WELCOME_BONUS_AMOUNT,
       pendingBalance: 0,
       reservedBalance: 0,
-      totalDeposited: 500,
+      totalDeposited: WELCOME_BONUS_AMOUNT,
       totalSpent: 0,
       totalEarned: 0,
       totalWithdrawn: 0,
@@ -1420,10 +1421,10 @@ export async function registerUser(
       userId: createdUid,
       userName: cleanName,
       type: 'carregamento',
-      amount: 500,
+      amount: WELCOME_BONUS_AMOUNT,
       status: 'confirmada',
       reference: `WELCOME-${createdUid.slice(-6).toUpperCase()}`,
-      description: 'Bónus de Boas-Vindas BABA SHOPPING',
+      description: 'Bónus de Boas-Vindas BABA SHOPPING (não sacável)',
       paymentMethod: 'bonus_plataforma',
       createdAt: nowIso
     };
@@ -2086,6 +2087,37 @@ export function getSpendableBalance(userId: string): number {
   return Math.max(0, (Number(wallet.availableBalance) || 0) - getPendingReservedAmount(userId));
 }
 
+export function getInitialBonusAmount(userId: string): number {
+  if (!userId || userId === ADMIN_UID) return 0;
+  const user =
+    memoryUsers.find(u => u.id === userId) ||
+    (currentUserRecord?.id === userId ? currentUserRecord : null);
+  if (user && isAdminUserRecord(user)) return 0;
+
+  const welcomeTxs = memoryTransactions.filter(
+    t =>
+      t.userId === userId &&
+      (t.id.startsWith('tx_welcome_') || t.paymentMethod === 'bonus_plataforma') &&
+      t.status === 'confirmada' &&
+      Number(t.amount) > 0
+  );
+  if (welcomeTxs.length > 0) {
+    return welcomeTxs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  }
+
+  const wallet = getWallet(userId);
+  const deposited = Number(wallet.totalDeposited) || 0;
+  if (deposited <= 0) return 0;
+  return Math.min(WELCOME_BONUS_AMOUNT, deposited);
+}
+
+export function getWithdrawableBalance(userId: string): number {
+  if (!userId) return 0;
+  const spendable = getSpendableBalance(userId);
+  const lockedBonus = getInitialBonusAmount(userId);
+  return Math.max(0, spendable - lockedBonus);
+}
+
 export function getAllTransactions(): Transaction[] {
   return [...memoryTransactions];
 }
@@ -2465,8 +2497,15 @@ export function requestWithdrawal(
     throw new Error('Por favor, insere um IBAN angolano válido.');
   }
   const spendable = getSpendableBalance(userId);
-  if (numericAmount > spendable) {
-    throw new Error(`Saldo disponível insuficiente. Podes levantar até ${formatMoney(spendable)}.`);
+  const lockedBonus = getInitialBonusAmount(userId);
+  const withdrawable = Math.max(0, spendable - lockedBonus);
+  if (Math.round(numericAmount * 100) > Math.round(withdrawable * 100)) {
+    if (lockedBonus > 0 && Math.round(numericAmount * 100) <= Math.round(spendable * 100)) {
+      throw new Error(
+        `Não é possível fazer saque do saldo de bónus inicial (${formatMoney(lockedBonus)}). Podes usá-lo apenas em compras na plataforma. Disponível para saque: ${formatMoney(withdrawable)}.`
+      );
+    }
+    throw new Error(`Saldo disponível para levantamento insuficiente. Podes levantar até ${formatMoney(withdrawable)}.`);
   }
 
   const nowIso = new Date().toISOString();
@@ -2532,7 +2571,14 @@ export function processWithdrawal(
 
   if (status === 'processado') {
     const baseWallet = getWallet(existing.userId);
-    if (baseWallet.availableBalance < Number(existing.amount)) {
+    const lockedBonus = getInitialBonusAmount(existing.userId);
+    const maxAllowed = Math.max(0, (Number(baseWallet.availableBalance) || 0) - lockedBonus);
+    if (Math.round(Number(existing.amount) * 100) > Math.round(maxAllowed * 100)) {
+      if (lockedBonus > 0 && Number(baseWallet.availableBalance) >= Number(existing.amount)) {
+        throw new Error(
+          `Não é possível aprovar este saque porque inclui o bónus inicial de ${formatMoney(lockedBonus)}, que não pode ser levantado. Máximo sacável: ${formatMoney(maxAllowed)}.`
+        );
+      }
       throw new Error('Saldo disponível do cliente insuficiente para processar este levantamento.');
     }
     const updatedWallet: Wallet = {
@@ -2602,7 +2648,21 @@ export async function processWithdrawalAsync(
       walletSnap && walletSnap.exists()
         ? { ...zeroWallet(existing.userId), ...(walletSnap.data() as Wallet), userId: existing.userId }
         : getWallet(existing.userId);
-    if (baseWallet.availableBalance < Number(existing.amount)) {
+    const targetUser = memoryUsers.find(u => u.id === existing.userId) || null;
+    const isTargetAdmin = existing.userId === ADMIN_UID || isAdminUserRecord(targetUser);
+    const lockedBonus = isTargetAdmin
+      ? 0
+      : Math.max(
+          getInitialBonusAmount(existing.userId),
+          Math.min(WELCOME_BONUS_AMOUNT, Math.max(0, Number(baseWallet.totalDeposited) || 0))
+        );
+    const maxAllowed = Math.max(0, (Number(baseWallet.availableBalance) || 0) - lockedBonus);
+    if (Math.round(Number(existing.amount) * 100) > Math.round(maxAllowed * 100)) {
+      if (lockedBonus > 0 && Number(baseWallet.availableBalance) >= Number(existing.amount)) {
+        throw new Error(
+          `Não é possível aprovar este saque porque inclui o bónus inicial de ${formatMoney(lockedBonus)}, que não pode ser levantado. Máximo sacável: ${formatMoney(maxAllowed)}.`
+        );
+      }
       throw new Error('Saldo disponível do cliente insuficiente para processar este levantamento.');
     }
     const updatedWallet: Wallet = {

@@ -232,6 +232,8 @@ import {
   getAllResaleListings as veAll,
   getSpendableBalance as getLivre,
   getPendingReservedAmount as getReservado,
+  getInitialBonusAmount as getBonusInicial,
+  getWithdrawableBalance as getSacavel,
   createResaleListing as ye,
   cancelResaleListing as j,
   getNegotiations as M,
@@ -2231,7 +2233,9 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
   let [withdrawAmountStr, setWithdrawAmountStr] = (0,_.useState)('');
   let parseWithdrawAmount = (raw: string): number => parseFlexibleAmount(raw);
   let pendingWithdrawTotal = getReservado(t.id);
-  let maxWithdrawableBalance = getLivre(t.id);
+  let lockedBonusAmount = getBonusInicial(t.id);
+  let spendableBalance = getLivre(t.id);
+  let maxWithdrawableBalance = getSacavel(t.id);
   let openWithdrawModal = () => {
     setWithdrawAmountStr('');
     O(null);
@@ -2387,10 +2391,12 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
       return;
     }
     if(Math.round(numericAmt * 100) > Math.round(maxWithdrawableBalance * 100)){
-      if(pendingWithdrawTotal > 0 && numericAmt <= e.availableBalance){
+      if(lockedBonusAmount > 0 && Math.round(numericAmt * 100) <= Math.round(spendableBalance * 100)){
+        O(`Não é possível fazer saque do saldo de bónus inicial (${F(lockedBonusAmount)}). Podes usar este valor apenas em compras na plataforma. Disponível para saque: ${F(maxWithdrawableBalance)}.`);
+      } else if(pendingWithdrawTotal > 0 && numericAmt <= e.availableBalance){
         O(`Já tens ${F(pendingWithdrawTotal)} em movimentos pendentes de aprovação pelo Administrador. Podes sacar até ${F(maxWithdrawableBalance)}.`);
       } else {
-        O(`Saldo insuficiente. O teu saldo disponível para levantamento é de ${F(e.availableBalance)}.`);
+        O(`Saldo disponível insuficiente para saque. Podes levantar até ${F(maxWithdrawableBalance)}.`);
       }
       return;
     }
@@ -2457,7 +2463,7 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
             (0,V.jsx)(R,{className:'w-5 h-5 text-amber-400'})
           ]}),
           (0,V.jsx)('div',{className:'text-3xl sm:text-4xl font-black text-white tabular-nums tracking-tight',children:F(e.availableBalance)}),
-          (0,V.jsx)('p',{className:'text-xs text-neutral-400',children:'Pronto a utilizar para compras imediatas na BABA SHOPPING ou levantamentos bancários.'})
+          (0,V.jsx)('p',{className:'text-xs text-neutral-400',children:lockedBonusAmount>0?`Inclui ${F(lockedBonusAmount)} de bónus inicial (apenas para compras, não sacável). Disponível para saque: ${F(maxWithdrawableBalance)}.`:'Pronto a utilizar para compras imediatas na BABA SHOPPING ou levantamentos bancários.'})
         ]}),
         (0,V.jsxs)('div',{className:'pt-4 mt-4 border-t border-neutral-800 grid grid-cols-2 gap-2.5',children:[
           (0,V.jsxs)('button',{type:'button',onClick:openDepositModal,className:'py-2.5 px-3 bg-gradient-to-r from-[#FF6A00] to-[#FF5000] hover:from-[#e05d00] text-white text-xs font-black rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 cursor-pointer',children:[(0,V.jsx)(lt,{className:'w-3.5 h-3.5 text-white'}),(0,V.jsx)('span',{children:'Recarregar'})]}),
@@ -2845,15 +2851,26 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
           (0,V.jsx)('button',{type:'button',onClick:openLinkBankModal,className:'flex-1 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-amber-400 font-black text-xs rounded-xl shadow-xs cursor-pointer',children:isBankPending?'Rever Dados Enviados':isBankRejected?'Corrigir Banco & BI':'Vincular Conta & BI Agora'})
         ]})
       ]}):(0,V.jsxs)('form',{onSubmit:A,noValidate:true,className:'p-5 space-y-4',children:[
-        (0,V.jsxs)('div',{className:'p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-xs space-y-1',children:[
+        (0,V.jsxs)('div',{className:'p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-xs space-y-1.5',children:[
           (0,V.jsxs)('div',{className:'flex justify-between text-neutral-600',children:[
-            (0,V.jsx)('span',{children:'Saldo disponível na conta:'}),
-            (0,V.jsx)('strong',{className:'text-neutral-900 tabular-nums font-black text-sm',children:F(e.availableBalance)})
+            (0,V.jsx)('span',{children:'Saldo total na carteira:'}),
+            (0,V.jsx)('strong',{className:'text-neutral-900 tabular-nums font-bold',children:F(e.availableBalance)})
+          ]}),
+          lockedBonusAmount > 0 && (0,V.jsxs)('div',{className:'flex justify-between text-orange-800 font-semibold text-[11px]',children:[
+            (0,V.jsx)('span',{children:'Bónus inicial (não sacável · apenas compras):'}),
+            (0,V.jsxs)('span',{className:'tabular-nums',children:['-',F(lockedBonusAmount)]})
           ]}),
           pendingWithdrawTotal > 0 && (0,V.jsxs)('div',{className:'flex justify-between text-amber-800 font-semibold text-[11px]',children:[
             (0,V.jsx)('span',{children:'Saldo retido em pedidos/saques pendentes:'}),
-            (0,V.jsx)('span',{className:'tabular-nums',children:F(pendingWithdrawTotal)})
+            (0,V.jsxs)('span',{className:'tabular-nums',children:['-',F(pendingWithdrawTotal)]})
+          ]}),
+          (0,V.jsxs)('div',{className:'flex justify-between pt-1 border-t border-amber-200/80 text-emerald-900 font-black',children:[
+            (0,V.jsx)('span',{children:'Disponível para saque:'}),
+            (0,V.jsx)('span',{className:'tabular-nums text-sm',children:F(maxWithdrawableBalance)})
           ]})
+        ]}),
+        lockedBonusAmount > 0 && maxWithdrawableBalance <= 0 && (0,V.jsxs)('div',{className:'p-3 rounded-xl bg-red-50 border border-red-200 text-[11px] text-red-800 font-semibold leading-relaxed',children:[
+          '⚠️ Não se pode fazer saque do saldo de bónus inicial (',F(lockedBonusAmount),'). Podes usá-lo para comprar na plataforma; para levantar dinheiro, faz um depósito ou recebe ganhos de vendas.'
         ]}),
         (0,V.jsxs)('div',{children:[
           (0,V.jsx)('label',{className:'text-xs font-bold text-neutral-800 block mb-1',children:'Montante a sacar (Kz — qualquer valor):'}),
@@ -2917,7 +2934,7 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
         ee&&(0,V.jsxs)('div',{className:'p-2.5 bg-emerald-50 text-emerald-800 text-xs rounded-xl border border-emerald-200 flex items-center gap-1.5 font-bold',children:[(0,V.jsx)(ct,{className:'w-4 h-4 text-emerald-600 shrink-0'}),(0,V.jsx)('span',{children:ee})]}),
         (0,V.jsxs)('div',{className:'flex items-center gap-2 pt-2',children:[
           (0,V.jsx)('button',{type:'button',onClick:()=>i(null),className:'flex-1 py-2.5 border border-neutral-300 text-neutral-700 font-semibold text-xs rounded-xl hover:bg-neutral-50 cursor-pointer',children:'Cancelar'}),
-          (0,V.jsx)('button',{type:'submit',className:'flex-1 py-2.5 bg-neutral-900 text-amber-400 hover:bg-neutral-800 font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer',children:'Solicitar Levantamento'})
+          (0,V.jsx)('button',{type:'submit',disabled:maxWithdrawableBalance<=0,className:'flex-1 py-2.5 bg-neutral-900 text-amber-400 hover:bg-neutral-800 disabled:opacity-45 disabled:cursor-not-allowed font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer',children:'Solicitar Levantamento'})
         ]})
       ]})
     ]})})
