@@ -33,6 +33,7 @@ import {
   limit,
   Timestamp,
   serverTimestamp,
+  runTransaction,
   type Firestore,
   type Unsubscribe,
   type QuerySnapshot,
@@ -75,7 +76,11 @@ function createSafariSafeAuth(): Auth {
 function createSafariSafeFirestore(): Firestore {
   try {
     return initializeFirestore(firebaseApp, {
-      experimentalAutoDetectLongPolling: true
+      experimentalForceLongPolling: true,
+      experimentalLongPollingOptions: {
+        timeoutSeconds: 20
+      },
+      ignoreUndefinedProperties: true
     });
   } catch {
     return getFirestore(firebaseApp);
@@ -186,8 +191,9 @@ export async function testFirestoreConnection(): Promise<boolean> {
     await getDocFromServer(doc(firestore, 'test', 'connection'));
     return true;
   } catch (error: any) {
+    const code = String(error?.code || '');
     const msg = String(error?.message || '');
-    if (msg.includes('the client is offline')) {
+    if (code === 'unavailable' || msg.includes('the client is offline')) {
       console.warn('Cloud Firestore: o cliente está offline ou sem resposta do servidor.');
       return false;
     }
@@ -217,6 +223,7 @@ export {
   limit,
   Timestamp,
   serverTimestamp,
+  runTransaction,
   type Auth,
   type FirebaseUser,
   type Firestore,

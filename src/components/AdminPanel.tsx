@@ -1500,7 +1500,7 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                                   setBusyActionId(w.id);
                                   try {
                                     await processWithdrawalAsync(w.id, 'rejeitado', reason);
-                                    notify('Saque recusado.');
+                                    notify(`Saque de ${formatKz(w.amount)} recusado. O valor voltou automaticamente para a conta do cliente.`);
                                     refresh();
                                   } catch (err: any) {
                                     notify(err?.message || 'Erro ao recusar saque.', 'error');

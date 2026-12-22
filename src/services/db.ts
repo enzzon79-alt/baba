@@ -41,6 +41,7 @@ import {
   onSnapshot,
   query,
   where,
+  runTransaction,
   OperationType,
   handleFirestoreError,
   formatFirestoreErrorForUser,
@@ -2074,7 +2075,7 @@ export function getWallet(userId: string): Wallet {
 
 export function getPendingReservedAmount(userId: string): number {
   const pendingWithdrawals = memoryWithdrawals
-    .filter(w => w && w.userId === userId && w.status === 'pendente')
+    .filter(w => w && w.userId === userId && w.status === 'pendente' && !w.fundsReserved)
     .reduce((sum, w) => sum + (Number(w.amount) || 0), 0);
   const pendingOrders = memoryOrders
     .filter(o => o && o.buyerId === userId && o.status === 'aguardando_aprovacao')
@@ -2511,6 +2512,14 @@ export function requestWithdrawal(
   const nowIso = new Date().toISOString();
   const wthId = `wth_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
+  const baseWallet = getWallet(userId);
+  const updatedWallet: Wallet = {
+    ...baseWallet,
+    availableBalance: Math.max(0, (Number(baseWallet.availableBalance) || 0) - numericAmount),
+    reservedBalance: (Number(baseWallet.reservedBalance) || 0) + numericAmount,
+    updatedAt: nowIso
+  };
+
   const withdrawal: WithdrawalRequest = {
     id: wthId,
     userId,
@@ -2521,6 +2530,7 @@ export function requestWithdrawal(
     accountHolder: String(accountHolder || user?.accountHolder || user?.name || 'Titular').trim(),
     idNumber: user?.idNumber || undefined,
     status: 'pendente',
+    fundsReserved: true,
     createdAt: nowIso
   };
 
@@ -2532,11 +2542,12 @@ export function requestWithdrawal(
     amount: -numericAmount,
     status: 'pendente',
     reference: `SAQ-${wthId.slice(-6).toUpperCase()}`,
-    description: `Pedido de Levantamento para ${withdrawal.bankName} — Aguardando Adm`,
+    description: `Pedido de Levantamento para ${withdrawal.bankName} — Valor reservado, aguardando Adm`,
     paymentMethod: 'transferencia_iban',
     createdAt: nowIso
   };
 
+  memoryWallets[userId] = updatedWallet;
   memoryWithdrawals = [withdrawal, ...memoryWithdrawals];
   memoryTransactions = [pendingTx, ...memoryTransactions];
 
@@ -2550,8 +2561,20 @@ export function requestWithdrawal(
   );
 
   dispatchDbChange();
-  writeDocToCloudFirestore('withdrawals', wthId, withdrawal, false).catch(() => {});
-  writeDocToCloudFirestore('transactions', pendingTx.id, pendingTx, false).catch(() => {});
+  writeDocToCloudFirestore('wallets', userId, updatedWallet, true)
+    .then(() =>
+      Promise.all([
+        writeDocToCloudFirestore('withdrawals', wthId, withdrawal, false),
+        writeDocToCloudFirestore('transactions', pendingTx.id, pendingTx, false)
+      ])
+    )
+    .catch(err => {
+      console.error('Withdrawal reservation write failed, reverting local state:', err);
+      memoryWallets[userId] = baseWallet;
+      memoryWithdrawals = memoryWithdrawals.filter(w => w.id !== wthId);
+      memoryTransactions = memoryTransactions.filter(t => t.id !== pendingTx.id);
+      dispatchDbChange();
+    });
   return withdrawal;
 }
 
@@ -2568,27 +2591,47 @@ export function processWithdrawal(
 
   const nowIso = new Date().toISOString();
   const cleanReason = (reason || '').trim() || 'Dados bancários inválidos ou pedido recusado.';
+  const amountNum = Number(existing.amount) || 0;
+  const baseWallet = getWallet(existing.userId);
 
   if (status === 'processado') {
-    const baseWallet = getWallet(existing.userId);
     const lockedBonus = getInitialBonusAmount(existing.userId);
-    const maxAllowed = Math.max(0, (Number(baseWallet.availableBalance) || 0) - lockedBonus);
-    if (Math.round(Number(existing.amount) * 100) > Math.round(maxAllowed * 100)) {
-      if (lockedBonus > 0 && Number(baseWallet.availableBalance) >= Number(existing.amount)) {
+    const effectiveBalance = existing.fundsReserved
+      ? (Number(baseWallet.availableBalance) || 0) + amountNum
+      : (Number(baseWallet.availableBalance) || 0);
+    const maxAllowed = Math.max(0, effectiveBalance - lockedBonus);
+    if (Math.round(amountNum * 100) > Math.round(maxAllowed * 100)) {
+      if (lockedBonus > 0 && effectiveBalance >= amountNum) {
         throw new Error(
           `Não é possível aprovar este saque porque inclui o bónus inicial de ${formatMoney(lockedBonus)}, que não pode ser levantado. Máximo sacável: ${formatMoney(maxAllowed)}.`
         );
       }
       throw new Error('Saldo disponível do cliente insuficiente para processar este levantamento.');
     }
-    const updatedWallet: Wallet = {
-      ...baseWallet,
-      availableBalance: Math.max(0, (Number(baseWallet.availableBalance) || 0) - Number(existing.amount)),
-      totalWithdrawn: (Number(baseWallet.totalWithdrawn) || 0) + Number(existing.amount),
-      updatedAt: nowIso
-    };
+    const updatedWallet: Wallet = existing.fundsReserved
+      ? {
+          ...baseWallet,
+          reservedBalance: Math.max(0, (Number(baseWallet.reservedBalance) || 0) - amountNum),
+          totalWithdrawn: (Number(baseWallet.totalWithdrawn) || 0) + amountNum,
+          updatedAt: nowIso
+        }
+      : {
+          ...baseWallet,
+          availableBalance: Math.max(0, (Number(baseWallet.availableBalance) || 0) - amountNum),
+          totalWithdrawn: (Number(baseWallet.totalWithdrawn) || 0) + amountNum,
+          updatedAt: nowIso
+        };
     memoryWallets[existing.userId] = updatedWallet;
     writeDocToCloudFirestore('wallets', existing.userId, updatedWallet, true).catch(() => {});
+  } else if (existing.fundsReserved) {
+    const refundedWallet: Wallet = {
+      ...baseWallet,
+      availableBalance: (Number(baseWallet.availableBalance) || 0) + amountNum,
+      reservedBalance: Math.max(0, (Number(baseWallet.reservedBalance) || 0) - amountNum),
+      updatedAt: nowIso
+    };
+    memoryWallets[existing.userId] = refundedWallet;
+    writeDocToCloudFirestore('wallets', existing.userId, refundedWallet, true).catch(() => {});
   }
 
   const updated: WithdrawalRequest = {
@@ -2597,6 +2640,10 @@ export function processWithdrawal(
     rejectionReason: status === 'rejeitado' ? cleanReason : ''
   };
   memoryWithdrawals[idx] = updated;
+
+  const rejectionDescription = existing.fundsReserved
+    ? `Levantamento Recusado — ${formatMoney(amountNum)} devolvido automaticamente à conta. Motivo: ${cleanReason}`
+    : `Levantamento Recusado — Valor liberado na conta. Motivo: ${cleanReason}`;
 
   const txId = `tx_wth_${existing.id}`;
   const txIdx = memoryTransactions.findIndex(t => t.id === txId);
@@ -2608,17 +2655,34 @@ export function processWithdrawal(
       description:
         status === 'processado'
           ? `Levantamento Pago para ${existing.bankName}`
-          : `Levantamento Recusado — Motivo: ${cleanReason}`
+          : rejectionDescription
     };
     writeDocToCloudFirestore('transactions', txId, memoryTransactions[txIdx], true).catch(() => {});
   }
 
+  if (status === 'rejeitado' && existing.fundsReserved) {
+    const refundTx: Transaction = {
+      id: `tx_wth_refund_${existing.id}`,
+      userId: existing.userId,
+      userName: existing.userName,
+      type: 'levantamento',
+      amount: amountNum,
+      status: 'confirmada',
+      reference: `EST-${existing.id.slice(-6).toUpperCase()}`,
+      paymentMethod: 'estorno_saque',
+      description: `Devolução automática na carteira — saque recusado (${cleanReason})`,
+      createdAt: nowIso
+    };
+    memoryTransactions = [refundTx, ...memoryTransactions.filter(t => t.id !== refundTx.id)];
+    writeDocToCloudFirestore('transactions', refundTx.id, refundTx, true).catch(() => {});
+  }
+
   createNotification(
     existing.userId,
-    status === 'processado' ? 'Levantamento Processado & Pago! 💸' : 'Levantamento Recusado ❌',
+    status === 'processado' ? 'Levantamento Processado & Pago! 💸' : 'Levantamento Recusado — Valor Devolvido ↩️',
     status === 'processado'
-      ? `A transferência de ${formatMoney(existing.amount)} para o teu IBAN (${existing.bankName}) foi confirmada!`
-      : `O teu pedido de levantamento de ${formatMoney(existing.amount)} foi recusado. Motivo: ${cleanReason}`,
+      ? `A transferência de ${formatMoney(amountNum)} para o teu IBAN (${existing.bankName}) foi confirmada!`
+      : `O teu pedido de levantamento de ${formatMoney(amountNum)} foi recusado e o valor voltou automaticamente para a tua carteira. Motivo: ${cleanReason}`,
     'sistema',
     'carteira'
   );
@@ -2634,90 +2698,182 @@ export async function processWithdrawalAsync(
   reason?: string
 ): Promise<WithdrawalRequest> {
   assertAdminCaller();
-  const wSnap = await getDoc(doc(firestore, 'withdrawals', withdrawalId));
-  if (!wSnap.exists()) throw new Error('Pedido de levantamento não encontrado no Cloud Firestore.');
-  const existing = normalizeFirestoreDoc<WithdrawalRequest>(wSnap.id, wSnap.data());
-  if (existing.status !== 'pendente') return existing;
-
   const nowIso = new Date().toISOString();
   const cleanReason = (reason || '').trim() || 'Dados bancários inválidos ou pedido recusado.';
 
-  if (status === 'processado') {
-    const walletSnap = await getDoc(doc(firestore, 'wallets', existing.userId)).catch(() => null);
-    const baseWallet: Wallet =
-      walletSnap && walletSnap.exists()
+  const withdrawalRef = doc(firestore, 'withdrawals', withdrawalId);
+
+  let outcome: {
+    withdrawal: WithdrawalRequest;
+    wallet: Wallet | null;
+    txDoc: Transaction | null;
+    refundTx: Transaction | null;
+    alreadyProcessed: boolean;
+  };
+
+  try {
+    outcome = await runTransaction(firestore, async tx => {
+      const wSnap = await tx.get(withdrawalRef);
+      if (!wSnap.exists()) {
+        throw new Error('Pedido de levantamento não encontrado no Cloud Firestore.');
+      }
+      const existing = normalizeFirestoreDoc<WithdrawalRequest>(wSnap.id, wSnap.data());
+      if (existing.status !== 'pendente') {
+        return {
+          withdrawal: existing,
+          wallet: null,
+          txDoc: null,
+          refundTx: null,
+          alreadyProcessed: true
+        };
+      }
+
+      const amountNum = Number(existing.amount) || 0;
+      const walletRef = doc(firestore, 'wallets', existing.userId);
+      const walletSnap = await tx.get(walletRef);
+      const baseWallet: Wallet = walletSnap.exists()
         ? { ...zeroWallet(existing.userId), ...(walletSnap.data() as Wallet), userId: existing.userId }
         : getWallet(existing.userId);
-    const targetUser = memoryUsers.find(u => u.id === existing.userId) || null;
-    const isTargetAdmin = existing.userId === ADMIN_UID || isAdminUserRecord(targetUser);
-    const lockedBonus = isTargetAdmin
-      ? 0
-      : Math.max(
-          getInitialBonusAmount(existing.userId),
-          Math.min(WELCOME_BONUS_AMOUNT, Math.max(0, Number(baseWallet.totalDeposited) || 0))
-        );
-    const maxAllowed = Math.max(0, (Number(baseWallet.availableBalance) || 0) - lockedBonus);
-    if (Math.round(Number(existing.amount) * 100) > Math.round(maxAllowed * 100)) {
-      if (lockedBonus > 0 && Number(baseWallet.availableBalance) >= Number(existing.amount)) {
-        throw new Error(
-          `Não é possível aprovar este saque porque inclui o bónus inicial de ${formatMoney(lockedBonus)}, que não pode ser levantado. Máximo sacável: ${formatMoney(maxAllowed)}.`
-        );
+
+      let nextWallet: Wallet | null = null;
+
+      if (status === 'processado') {
+        const targetUser = memoryUsers.find(u => u.id === existing.userId) || null;
+        const isTargetAdmin = existing.userId === ADMIN_UID || isAdminUserRecord(targetUser);
+        const lockedBonus = isTargetAdmin
+          ? 0
+          : Math.max(
+              getInitialBonusAmount(existing.userId),
+              Math.min(WELCOME_BONUS_AMOUNT, Math.max(0, Number(baseWallet.totalDeposited) || 0))
+            );
+        const effectiveBalance = existing.fundsReserved
+          ? (Number(baseWallet.availableBalance) || 0) + amountNum
+          : (Number(baseWallet.availableBalance) || 0);
+        const maxAllowed = Math.max(0, effectiveBalance - lockedBonus);
+        if (Math.round(amountNum * 100) > Math.round(maxAllowed * 100)) {
+          if (lockedBonus > 0 && effectiveBalance >= amountNum) {
+            throw new Error(
+              `Não é possível aprovar este saque porque inclui o bónus inicial de ${formatMoney(lockedBonus)}, que não pode ser levantado. Máximo sacável: ${formatMoney(maxAllowed)}.`
+            );
+          }
+          throw new Error('Saldo disponível do cliente insuficiente para processar este levantamento.');
+        }
+        nextWallet = existing.fundsReserved
+          ? {
+              ...baseWallet,
+              reservedBalance: Math.max(0, (Number(baseWallet.reservedBalance) || 0) - amountNum),
+              totalWithdrawn: (Number(baseWallet.totalWithdrawn) || 0) + amountNum,
+              updatedAt: nowIso
+            }
+          : {
+              ...baseWallet,
+              availableBalance: Math.max(0, (Number(baseWallet.availableBalance) || 0) - amountNum),
+              totalWithdrawn: (Number(baseWallet.totalWithdrawn) || 0) + amountNum,
+              updatedAt: nowIso
+            };
+        tx.set(walletRef, stripUndefined(nextWallet), { merge: true });
+      } else if (existing.fundsReserved) {
+        nextWallet = {
+          ...baseWallet,
+          availableBalance: (Number(baseWallet.availableBalance) || 0) + amountNum,
+          reservedBalance: Math.max(0, (Number(baseWallet.reservedBalance) || 0) - amountNum),
+          updatedAt: nowIso
+        };
+        tx.set(walletRef, stripUndefined(nextWallet), { merge: true });
       }
-      throw new Error('Saldo disponível do cliente insuficiente para processar este levantamento.');
+
+      const updated: WithdrawalRequest = {
+        ...existing,
+        status,
+        rejectionReason: status === 'rejeitado' ? cleanReason : ''
+      };
+      tx.set(withdrawalRef, stripUndefined(updated), { merge: true });
+
+      const rejectionDescription = existing.fundsReserved
+        ? `Levantamento Recusado — ${formatMoney(amountNum)} devolvido automaticamente à carteira. Motivo: ${cleanReason}`
+        : `Levantamento Recusado — Valor disponível na carteira. Motivo: ${cleanReason}`;
+
+      const txId = `tx_wth_${existing.id}`;
+      const txRef = doc(firestore, 'transactions', txId);
+      const updatedTx: Transaction = {
+        id: txId,
+        userId: existing.userId,
+        userName: existing.userName,
+        type: 'levantamento',
+        amount: -amountNum,
+        status: status === 'processado' ? 'confirmada' : 'recusada',
+        reference: `SAQ-${existing.id.slice(-6).toUpperCase()}`,
+        rejectionReason: status === 'rejeitado' ? cleanReason : undefined,
+        description:
+          status === 'processado'
+            ? `Levantamento Pago para ${existing.bankName}`
+            : rejectionDescription,
+        createdAt: existing.createdAt
+      };
+      tx.set(txRef, stripUndefined(updatedTx), { merge: true });
+
+      let refundTx: Transaction | null = null;
+      if (status === 'rejeitado' && existing.fundsReserved) {
+        refundTx = {
+          id: `tx_wth_refund_${existing.id}`,
+          userId: existing.userId,
+          userName: existing.userName,
+          type: 'levantamento',
+          amount: amountNum,
+          status: 'confirmada',
+          reference: `EST-${existing.id.slice(-6).toUpperCase()}`,
+          paymentMethod: 'estorno_saque',
+          description: `Devolução automática na carteira — saque recusado (${cleanReason})`,
+          createdAt: nowIso
+        };
+        tx.set(doc(firestore, 'transactions', refundTx.id), stripUndefined(refundTx), { merge: true });
+      }
+
+      return {
+        withdrawal: updated,
+        wallet: nextWallet,
+        txDoc: updatedTx,
+        refundTx,
+        alreadyProcessed: false
+      };
+    });
+  } catch (err: any) {
+    if (err?.code) {
+      handleFirestoreError(err, OperationType.WRITE, `withdrawals/${withdrawalId}`, true);
     }
-    const updatedWallet: Wallet = {
-      ...baseWallet,
-      availableBalance: Math.max(0, (Number(baseWallet.availableBalance) || 0) - Number(existing.amount)),
-      totalWithdrawn: (Number(baseWallet.totalWithdrawn) || 0) + Number(existing.amount),
-      updatedAt: nowIso
-    };
-    memoryWallets[existing.userId] = updatedWallet;
-    await persistDocToFirestoreStrict('wallets', existing.userId, updatedWallet, true);
+    throw err;
   }
 
-  const updated: WithdrawalRequest = {
-    ...existing,
-    status,
-    rejectionReason: status === 'rejeitado' ? cleanReason : ''
-  };
-  await persistDocToFirestoreStrict('withdrawals', withdrawalId, updated, true);
+  const finalWithdrawal = outcome.withdrawal;
+  if (outcome.alreadyProcessed) return finalWithdrawal;
 
-  const txId = `tx_wth_${existing.id}`;
-  await persistDocToFirestoreStrict(
-    'transactions',
-    txId,
-    {
-      id: txId,
-      userId: existing.userId,
-      userName: existing.userName,
-      type: 'levantamento',
-      amount: -Number(existing.amount),
-      status: status === 'processado' ? 'confirmada' : 'recusada',
-      reference: `SAQ-${existing.id.slice(-6).toUpperCase()}`,
-      rejectionReason: status === 'rejeitado' ? cleanReason : undefined,
-      description:
-        status === 'processado'
-          ? `Levantamento Pago para ${existing.bankName}`
-          : `Levantamento Recusado — Motivo: ${cleanReason}`,
-      createdAt: existing.createdAt
-    },
-    true
-  ).catch(() => {});
-
+  if (outcome.wallet) {
+    memoryWallets[finalWithdrawal.userId] = outcome.wallet;
+  }
   const idx = memoryWithdrawals.findIndex(w => w.id === withdrawalId);
-  if (idx !== -1) memoryWithdrawals[idx] = updated;
+  if (idx !== -1) memoryWithdrawals[idx] = finalWithdrawal;
 
+  if (outcome.txDoc) {
+    const txIdx = memoryTransactions.findIndex(t => t.id === outcome.txDoc!.id);
+    if (txIdx !== -1) memoryTransactions[txIdx] = outcome.txDoc;
+  }
+  if (outcome.refundTx) {
+    const refundDoc = outcome.refundTx;
+    memoryTransactions = [refundDoc, ...memoryTransactions.filter(t => t.id !== refundDoc.id)];
+  }
+
+  const amountNum = Number(finalWithdrawal.amount) || 0;
   createNotification(
-    existing.userId,
-    status === 'processado' ? 'Levantamento Processado & Pago! 💸' : 'Levantamento Recusado ❌',
+    finalWithdrawal.userId,
+    status === 'processado' ? 'Levantamento Processado & Pago! 💸' : 'Levantamento Recusado — Valor Devolvido ↩️',
     status === 'processado'
-      ? `A transferência de ${formatMoney(existing.amount)} para o teu IBAN (${existing.bankName}) foi confirmada!`
-      : `O teu pedido de levantamento de ${formatMoney(existing.amount)} foi recusado. Motivo: ${cleanReason}`,
+      ? `A transferência de ${formatMoney(amountNum)} para o teu IBAN (${finalWithdrawal.bankName}) foi confirmada!`
+      : `O teu pedido de levantamento de ${formatMoney(amountNum)} foi recusado e o valor voltou automaticamente para a tua carteira. Motivo: ${cleanReason}`,
     'sistema',
     'carteira'
   );
   dispatchDbChange();
-  return updated;
+  return finalWithdrawal;
 }
 
 // ==========================================

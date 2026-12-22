@@ -496,39 +496,6 @@ en = ({
             >
               Perfil
             </button>
-            <a
-              href={MANAGER_WHATSAPP_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors flex items-center gap-1"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>Gerente</span>
-            </a>
-            {hasUserApprovedDeposit(e?.id) ? (
-              <a
-                href={DISCUSSION_GROUP_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3 py-1.5 rounded-xl text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 transition-colors flex items-center gap-1"
-              >
-                <Users className="w-3.5 h-3.5" />
-                <span>Grupo</span>
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={openGroupAccessDeniedNotice}
-                title="Grupo bloqueado até fazeres o primeiro investimento"
-                className="px-3 py-1.5 rounded-xl text-xs font-bold text-neutral-700 bg-neutral-100 hover:bg-red-50 border border-neutral-200 hover:border-red-300 transition-colors cursor-pointer flex items-center gap-1.5"
-              >
-                <Users className="w-3.5 h-3.5 text-neutral-600" />
-                <span>Grupo</span>
-                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0">
-                  <X className="w-2.5 h-2.5 stroke-[3]" />
-                </span>
-              </button>
-            )}
             {isAdminUser && (
               <button
                 type="button"
@@ -635,6 +602,45 @@ en = ({
         </div>
       </div>
 
+      {/* Barra sempre visível: Falar com Gerente & Grupo de Discussão */}
+      <div className="w-full max-w-full px-3 sm:px-5 lg:px-6 py-1.5 bg-gradient-to-r from-emerald-50 via-white to-teal-50 border-t border-neutral-100">
+        <div className="w-full grid grid-cols-2 sm:flex sm:items-center sm:justify-center gap-2">
+          <a
+            href={MANAGER_WHATSAPP_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="sm:min-w-[210px] py-2 px-3 rounded-xl text-[11px] sm:text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+          >
+            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Falar com Gerente</span>
+          </a>
+          {hasUserApprovedDeposit(e?.id) ? (
+            <a
+              href={DISCUSSION_GROUP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="sm:min-w-[210px] py-2 px-3 rounded-xl text-[11px] sm:text-xs font-black text-white bg-teal-600 hover:bg-teal-700 shadow-xs transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Grupo de Discussão</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={openGroupAccessDeniedNotice}
+              title="Grupo bloqueado até fazeres o primeiro investimento"
+              className="sm:min-w-[210px] py-2 px-3 rounded-xl text-[11px] sm:text-xs font-black text-neutral-800 bg-white hover:bg-red-50 border border-red-300 shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Users className="w-3.5 h-3.5 text-neutral-600 shrink-0" />
+              <span className="truncate">Grupo de Discussão</span>
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0">
+                <X className="w-2.5 h-2.5 stroke-[3]" />
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Pesquisa Mobile (APENAS nas páginas de Mercado) */}
       {isMarketTab && (
         <div className="md:hidden px-3 pb-2 pt-1 bg-white border-t border-neutral-100">
@@ -690,39 +696,6 @@ en = ({
                 <Package className="w-3.5 h-3.5" />
                 <span>Meus Produtos</span>
               </button>
-              <a
-                href={MANAGER_WHATSAPP_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-all flex items-center gap-1 bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/35 hover:text-white"
-              >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>Gerente</span>
-              </a>
-              {hasUserApprovedDeposit(e?.id) ? (
-                <a
-                  href={DISCUSSION_GROUP_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-all flex items-center gap-1 bg-teal-600/25 text-teal-200 border border-teal-500/40 hover:bg-teal-600/40 hover:text-white"
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  <span>Grupo</span>
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  onClick={openGroupAccessDeniedNotice}
-                  title="Grupo bloqueado até fazeres o primeiro investimento"
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 bg-neutral-800 text-neutral-200 border border-neutral-700 hover:border-red-500/70 hover:text-white"
-                >
-                  <Users className="w-3.5 h-3.5 text-neutral-400" />
-                  <span>Grupo</span>
-                  <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0">
-                    <X className="w-2.5 h-2.5 stroke-[3]" />
-                  </span>
-                </button>
-              )}
               {isAdminUser && (
                 <button
                   type="button"
@@ -837,39 +810,6 @@ en = ({
             >
               Perfil
             </button>
-            <a
-              href={MANAGER_WHATSAPP_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1 bg-emerald-600/25 text-emerald-300 border border-emerald-500/40"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>Gerente</span>
-            </a>
-            {hasUserApprovedDeposit(e?.id) ? (
-              <a
-                href={DISCUSSION_GROUP_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1 bg-teal-600/25 text-teal-200 border border-teal-500/40"
-              >
-                <Users className="w-3.5 h-3.5" />
-                <span>Grupo</span>
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={openGroupAccessDeniedNotice}
-                title="Grupo bloqueado até fazeres o primeiro investimento"
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer flex items-center gap-1.5 bg-neutral-800 text-neutral-200 border border-neutral-700 hover:border-red-500/70"
-              >
-                <Users className="w-3.5 h-3.5 text-neutral-400" />
-                <span>Grupo</span>
-                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0">
-                  <X className="w-2.5 h-2.5 stroke-[3]" />
-                </span>
-              </button>
-            )}
           </div>
         </div>
       )}
@@ -1113,35 +1053,35 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
                       Carteira
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <a
                       href={MANAGER_WHATSAPP_URL}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="py-2 px-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                      className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <MessageSquare className="w-3.5 h-3.5 shrink-0"/>
-                      <span className="truncate">Gerente</span>
+                      <span className="truncate">Falar com Gerente</span>
                     </a>
                     {hasUserApprovedDeposit(n?.id)?(
                       <a
                         href={DISCUSSION_GROUP_URL}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="py-2 px-2.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/35 border border-teal-500/40 text-teal-200 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                        className="py-2 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
                       >
                         <Users className="w-3.5 h-3.5 shrink-0"/>
-                        <span className="truncate">Grupo</span>
+                        <span className="truncate">Grupo de Discussão</span>
                       </a>
                     ):(
                       <button
                         type="button"
                         onClick={openGroupAccessDeniedNotice}
                         title="Grupo bloqueado até fazeres o primeiro investimento"
-                        className="py-2 px-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 hover:border-red-500/70 text-neutral-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                        className="py-2 px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-red-500/60 text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                       >
-                        <Users className="w-3.5 h-3.5 text-neutral-400 shrink-0"/>
-                        <span className="truncate">Grupo</span>
+                        <Users className="w-3.5 h-3.5 text-neutral-300 shrink-0"/>
+                        <span className="truncate">Grupo de Discussão</span>
                         <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0">
                           <X className="w-2.5 h-2.5 stroke-[3]"/>
                         </span>
@@ -2413,7 +2353,7 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
     }
     try{
       Oe(t.id, numericAmt, targetIban, targetBank, targetHolder);
-      te(`Pedido de saque de ${F(numericAmt)} enviado! Aparecerá no extrato como Pendente e só será debitado e marcado como Sucesso após aprovação do Adm.`);
+      te(`Pedido de saque de ${F(numericAmt)} enviado! O valor fica reservado enquanto aguarda aprovação do Adm; se for recusado, volta automaticamente para a tua conta.`);
       setTimeout(()=>{
         i(null);
         te(null);
@@ -2439,7 +2379,7 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
     }
   };
 
-  let ae=e=>{switch(e){case'carregamento':return'Carregamento (Express / PayPay)';case'compra_oficial':return'Compra no Mercado Oficial';case'compra_revenda':return'Compra no Mercado de Revenda';case'venda_recebida':return'Crédito de Venda Concluída';case'levantamento':return'Levantamento para IBAN';case'taxa_plataforma':return'Comissão da Plataforma';default:return e}};
+  let ae=(e, txObj?: any)=>{if(e==='levantamento' && (txObj?.paymentMethod==='estorno_saque' || Number(txObj?.amount)>0))return'Devolução de Saque na Carteira';switch(e){case'carregamento':return'Carregamento (Express / PayPay)';case'compra_oficial':return'Compra no Mercado Oficial';case'compra_revenda':return'Compra no Mercado de Revenda';case'venda_recebida':return'Crédito de Venda Concluída';case'levantamento':return'Levantamento para IBAN';case'taxa_plataforma':return'Comissão da Plataforma';default:return e}};
 
   return (0,V.jsxs)('div',{className:'space-y-8 pb-12',children:[
     (0,V.jsxs)('div',{className:'flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-200 pb-4',children:[
@@ -2608,13 +2548,13 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
         (0,V.jsx)('p',{className:'text-sm font-semibold text-neutral-600',children:'Nenhuma transação registada neste filtro'}),
         (0,V.jsx)('p',{className:'text-xs text-neutral-400',children:'As operações financeiras realizadas nesta conta surgirão aqui com recibo e referência.'})
       ]}):(0,V.jsx)('div',{className:'divide-y divide-neutral-100 overflow-x-auto',children:ie.map(e=>{
-        let t=e.type==='carregamento'||e.type==='venda_recebida';
+        let t=e.type==='carregamento'||e.type==='venda_recebida'||(e.type==='levantamento'&&Number(e.amount)>0);
         return (0,V.jsxs)('div',{className:'p-4 sm:px-6 hover:bg-neutral-50/70 transition-colors flex items-center justify-between gap-4 text-xs',children:[
           (0,V.jsxs)('div',{className:'flex items-start gap-3 min-w-0',children:[
             (0,V.jsx)('div',{className:`p-2.5 rounded-xl border mt-0.5 shrink-0 ${t?'bg-emerald-50 text-emerald-600 border-emerald-200':'bg-neutral-100 text-neutral-700 border-neutral-200'}`,children:t?(0,V.jsx)(qe,{className:'w-4 h-4'}):(0,V.jsx)(Ze,{className:'w-4 h-4'})}),
             (0,V.jsxs)('div',{className:'min-w-0',children:[
               (0,V.jsxs)('div',{className:'flex items-center gap-2',children:[
-                (0,V.jsx)('span',{className:'font-bold text-neutral-900 text-sm',children:ae(e.type)}),
+                (0,V.jsx)('span',{className:'font-bold text-neutral-900 text-sm',children:ae(e.type, e)}),
                 (0,V.jsxs)('span',{className:'text-[10px] text-neutral-400 font-mono',children:['Ref: ',e.reference]})
               ]}),
               (0,V.jsx)('p',{className:'text-xs text-neutral-600 mt-0.5 truncate max-w-md',children:e.description}),
@@ -2928,7 +2868,7 @@ nn=({product:e,onClose:t,onAddToCart:n,onDirectBuy:r})=>{let[i,a]=(0,_.useState)
           ]})
         ]}),
         (0,V.jsxs)('div',{className:'p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 leading-relaxed',children:[
-          'ℹ️ ',(0,V.jsx)('strong',{children:'Aprovação do Administrador:'}),' O teu pedido de saque aparecerá no extrato como ',(0,V.jsx)('strong',{children:'Pendente'}),'. O valor só será debitado da tua conta e marcado como ',(0,V.jsx)('strong',{children:'Sucesso'}),' após aprovação do Administrador.'
+          'ℹ️ ',(0,V.jsx)('strong',{children:'Aprovação do Administrador:'}),' O valor pedido fica reservado no teu saldo como ',(0,V.jsx)('strong',{children:'Pendente'}),'. Se o saque for aprovado, será concluído como ',(0,V.jsx)('strong',{children:'Sucesso'}),'; se for rejeitado, o valor volta automaticamente para a tua conta.'
         ]}),
         ne&&(0,V.jsx)('div',{className:'p-2.5 bg-red-50 text-red-700 text-xs rounded-xl border border-red-200 font-semibold',children:ne}),
         ee&&(0,V.jsxs)('div',{className:'p-2.5 bg-emerald-50 text-emerald-800 text-xs rounded-xl border border-emerald-200 flex items-center gap-1.5 font-bold',children:[(0,V.jsx)(ct,{className:'w-4 h-4 text-emerald-600 shrink-0'}),(0,V.jsx)('span',{children:ee})]}),

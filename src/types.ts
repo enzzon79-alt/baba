@@ -265,6 +265,7 @@ export interface WithdrawalRequest {
   accountHolder: string;
   idNumber?: string;
   status: 'pendente' | 'processado' | 'rejeitado';
+  fundsReserved?: boolean;
   rejectionReason?: string;
   createdAt: string;
 }
