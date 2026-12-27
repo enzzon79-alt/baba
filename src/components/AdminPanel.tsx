@@ -71,12 +71,11 @@ import {
   getProducts,
   updateProduct,
   createProduct,
-  seedStarterCatalogToFirestore,
   formatKz,
   hasVerifiedIdentity,
   DB_STATE_EVENT
 } from '../services/db';
-import { CATEGORIES } from '../data/mockData';
+import { CATEGORIES } from '../data/catalogMeta';
 import { auth } from '../services/firebase';
 import { copyTextToClipboard } from '../utils/image';
 
@@ -155,7 +154,6 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
   const [negFilter, setNegFilter] = useState<'todas' | 'minhas' | 'aguardando_adm' | 'em_curso'>('todas');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogLimit, setCatalogLimit] = useState(30);
-  const [seedingCatalog, setSeedingCatalog] = useState(false);
 
   // Resale negotiation & purchase modals
   const [proposeListing, setProposeListing] = useState<ResaleListing | null>(null);
@@ -2479,30 +2477,6 @@ const AdminPanelInner: React.FC<AdminPanelProps> = ({ currentUser, onDataChanged
                         className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[#101830] border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#38BDF8]"
                       />
                     </div>
-                    <button
-                      type="button"
-                      disabled={seedingCatalog}
-                      onClick={async () => {
-                        setSeedingCatalog(true);
-                        try {
-                          const added = await seedStarterCatalogToFirestore();
-                          if (added > 0) {
-                            notify(`${added} produtos importados para o Cloud Firestore!`);
-                          } else {
-                            notify('Todos os produtos iniciais já estão no Cloud Firestore.');
-                          }
-                          refresh();
-                        } catch (err: any) {
-                          notify(err?.message || 'Erro ao importar catálogo inicial.', 'error');
-                        } finally {
-                          setSeedingCatalog(false);
-                        }
-                      }}
-                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shrink-0"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${seedingCatalog ? 'animate-spin' : ''}`} />
-                      <span>{seedingCatalog ? 'A importar...' : 'Importar Catálogo Inicial'}</span>
-                    </button>
                     <button
                       type="button"
                       onClick={() => {

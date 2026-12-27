@@ -21,7 +21,6 @@ import {
   CurrencyCode,
   CURRENCY_CHANGE_EVENT
 } from './currency';
-import { CATALOG_IMPORT_TEMPLATES } from '../data/mockData';
 import {
   auth,
   firestore,
@@ -45,6 +44,7 @@ import {
   OperationType,
   handleFirestoreError,
   formatFirestoreErrorForUser,
+  testFirestoreConnection,
   type Unsubscribe
 } from './firebase';
 
@@ -203,6 +203,7 @@ let currentUserRecord: User | null = null;
 let databaseInitialized = false;
 let authReadyState = false;
 let isRegisteringTransition = false;
+let isLoginTransition = false;
 
 const authReadyListeners = new Set<(ready: boolean) => void>();
 let publicUnsubscribes: Unsubscribe[] = [];
@@ -454,7 +455,6 @@ async function ensureAdminProfileAndWallet(fbUser: { uid: string; email?: string
   }
 
   await Promise.all([publishLoginHints(adminUser), publishReferralCodeMap(adminUser)]);
-  seedStarterCatalogToFirestore().catch(() => {});
   return adminUser;
 }
 
@@ -902,10 +902,11 @@ export function initDatabase(): void {
   if (databaseInitialized) return;
   databaseInitialized = true;
 
+  testFirestoreConnection().catch(() => {});
   attachPublicListeners();
 
   onAuthStateChanged(auth, async fbUser => {
-    if (isRegisteringTransition) return;
+    if (isRegisteringTransition || isLoginTransition) return;
 
     if (!fbUser) {
       clearUserScopedListeners();
@@ -1015,31 +1016,6 @@ export function createProduct(productData: Omit<Product, 'id'>): Product {
   return newProduct;
 }
 
-export async function seedStarterCatalogToFirestore(): Promise<number> {
-  assertAdminCaller();
-  const existingIds = new Set<string>(memoryProducts.map(p => p.id));
-  try {
-    const snap = await getDocs(collection(firestore, 'products'));
-    snap.forEach(d => existingIds.add(d.id));
-  } catch {}
-  const missing = CATALOG_IMPORT_TEMPLATES.filter(p => !existingIds.has(p.id));
-  if (missing.length === 0) return 0;
-
-  let added = 0;
-  const chunkSize = 25;
-  for (let i = 0; i < missing.length; i += chunkSize) {
-    const chunk = missing.slice(i, i + chunkSize);
-    await Promise.all(
-      chunk.map(async prod => {
-        await persistDocToFirestoreStrict('products', prod.id, prod, true);
-        added += 1;
-      })
-    );
-  }
-  dispatchDbChange();
-  return added;
-}
-
 // ==========================================
 // USERS & CLOUD FIRESTORE ADMIN QUERIES
 // ==========================================
@@ -1102,18 +1078,38 @@ export async function signInAdminFirebaseAuth(email: string, password: string): 
   if (!cleanEmail || !password) {
     throw new Error('Insere o email e a palavra-passe do Administrador.');
   }
-  const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-  if (cred.user.uid !== ADMIN_UID) {
-    const snap = await getDoc(doc(firestore, 'users', cred.user.uid)).catch(() => null);
-    if (!snap || !snap.exists() || snap.data()?.role !== 'admin') {
-      await signOut(auth).catch(() => {});
-      throw new Error('Esta conta não tem permissões de Administrador na plataforma.');
+  isLoginTransition = true;
+  try {
+    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    if (cred.user.uid !== ADMIN_UID) {
+      let snap = null;
+      try {
+        snap = await getDoc(doc(firestore, 'users', cred.user.uid));
+      } catch (err: any) {
+        await signOut(auth).catch(() => {});
+        const code = String(err?.code || '');
+        if (code === 'permission-denied') {
+          throw new Error(
+            `Autenticado no Firebase como ${cleanEmail}, mas as regras do Cloud Firestore no projeto lucano-375bf estão a bloquear a leitura da conta. Publica o ficheiro firestore.rules na Firebase Console.`
+          );
+        }
+        throw err;
+      }
+      if (!snap || !snap.exists() || snap.data()?.role !== 'admin') {
+        await signOut(auth).catch(() => {});
+        throw new Error('Esta conta não tem permissões de Administrador na plataforma.');
+      }
     }
+    const adminUser = await ensureAdminProfileAndWallet(cred.user);
+    currentUserRecord = adminUser;
+    clearUserScopedListeners();
+    activeScopedUid = cred.user.uid;
+    userScopedUnsubscribes = attachAdminListeners(cred.user.uid);
+    dispatchDbChange();
+    syncAdminCollectionsFromFirestore().catch(() => {});
+  } finally {
+    isLoginTransition = false;
   }
-  const adminUser = await ensureAdminProfileAndWallet(cred.user);
-  currentUserRecord = adminUser;
-  await syncAdminCollectionsFromFirestore();
-  dispatchDbChange();
 }
 
 export async function syncUsersFromFirestore(): Promise<User[]> {
@@ -1519,7 +1515,14 @@ export async function loginUser(identifier: string, password?: string): Promise<
   if (!idTerm) throw new Error('Insere o teu email, número de telefone ou Nº do BI.');
   if (!passTerm) throw new Error('Por favor, insere a tua palavra-passe.');
 
+  if (idTerm === ADMIN_UID) {
+    throw new Error(
+      'O código UID identifica o Administrador, mas o login deve ser feito com o email e a palavra-passe dessa conta no Firebase Authentication.'
+    );
+  }
+
   let resolvedEmail = '';
+  let hintPermissionDenied = false;
   if (idTerm.includes('@')) {
     resolvedEmail = normalizeEmail(idTerm);
   } else {
@@ -1533,76 +1536,115 @@ export async function loginUser(identifier: string, password?: string): Promise<
           resolvedEmail = normalizeEmail(String(hintSnap.data()?.email));
           break;
         }
-      } catch {}
+      } catch (err: any) {
+        if (String(err?.code || '') === 'permission-denied') {
+          hintPermissionDenied = true;
+        }
+      }
     }
     if (!resolvedEmail) {
+      if (hintPermissionDenied) {
+        throw new Error(
+          'Não foi possível consultar o telefone/BI porque as regras do Cloud Firestore (lucano-375bf) estão bloqueadas. Inicia sessão usando o teu email registado.'
+        );
+      }
       throw new Error('Conta não encontrada para este número de telefone ou BI. Tenta entrar com o teu email registado.');
     }
   }
 
-  let fbUid = '';
+  isLoginTransition = true;
   try {
-    const cred = await signInWithEmailAndPassword(auth, resolvedEmail, passTerm);
-    fbUid = cred.user.uid;
-  } catch (err: any) {
-    const code = String(err?.code || '');
-    if (code === 'auth/wrong-password' || code === 'auth/invalid-credential' || code === 'auth/user-not-found') {
-      throw new Error('Email/identificador ou palavra-passe incorretos.');
+    let fbUid = '';
+    try {
+      const cred = await signInWithEmailAndPassword(auth, resolvedEmail, passTerm);
+      fbUid = cred.user.uid;
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential' || code === 'auth/user-not-found') {
+        throw new Error('Email/identificador ou palavra-passe incorretos.');
+      }
+      if (code === 'auth/invalid-email') {
+        throw new Error('O formato do email inserido não é válido.');
+      }
+      if (code === 'auth/user-disabled') {
+        throw new Error('Esta conta foi desativada no Firebase Authentication.');
+      }
+      if (code === 'auth/operation-not-allowed') {
+        throw new Error('O método de login por Email/Palavra-passe está desativado no Firebase Authentication.');
+      }
+      if (code === 'auth/network-request-failed') {
+        throw new Error('Falha de rede ao ligar ao Firebase Authentication. Verifica a tua ligação à internet.');
+      }
+      if (code === 'auth/too-many-requests') {
+        throw new Error('Demasiadas tentativas seguidas. Aguarda alguns instantes e tenta novamente.');
+      }
+      throw new Error(err?.message || 'Erro ao autenticar no Firebase.');
     }
-    if (code === 'auth/too-many-requests') {
-      throw new Error('Demasiadas tentativas seguidas. Aguarda alguns instantes e tenta novamente.');
-    }
-    throw new Error(err?.message || 'Erro ao autenticar no Firebase.');
-  }
 
-  if (fbUid === ADMIN_UID) {
-    const adminUser = await ensureAdminProfileAndWallet({
-      uid: fbUid,
-      email: auth.currentUser?.email || resolvedEmail,
-      displayName: auth.currentUser?.displayName
-    });
-    currentUserRecord = adminUser;
+    if (fbUid === ADMIN_UID) {
+      const adminUser = await ensureAdminProfileAndWallet({
+        uid: fbUid,
+        email: auth.currentUser?.email || resolvedEmail,
+        displayName: auth.currentUser?.displayName
+      });
+      currentUserRecord = adminUser;
+      clearUserScopedListeners();
+      activeScopedUid = fbUid;
+      userScopedUnsubscribes = attachAdminListeners(fbUid);
+      dispatchDbChange();
+      syncAdminCollectionsFromFirestore().catch(() => {});
+      return adminUser;
+    }
+
+    // Regular user (or secondary admin with role === 'admin'): verify not deleted and inspect KYC status
+    let deletedSnap = null;
+    let userSnap = null;
+    try {
+      [deletedSnap, userSnap] = await Promise.all([
+        getDoc(doc(firestore, 'deleted_users', fbUid)).catch(() => null),
+        getDoc(doc(firestore, 'users', fbUid))
+      ]);
+    } catch (err: any) {
+      await signOut(auth).catch(() => {});
+      const code = String(err?.code || '');
+      if (code === 'permission-denied') {
+        throw new Error(
+          `Autenticação concluída para ${resolvedEmail}, mas as regras do Cloud Firestore no projeto lucano-375bf bloquearam o acesso ao perfil (users/${fbUid}). Publica o ficheiro firestore.rules na Firebase Console.`
+        );
+      }
+      throw new Error(formatFirestoreErrorForUser(err));
+    }
+
+    if (deletedSnap && deletedSnap.exists()) {
+      await signOut(auth).catch(() => {});
+      throw new Error('Esta conta foi encerrada pelo Administrador da plataforma.');
+    }
+
+    if (!userSnap || !userSnap.exists()) {
+      await signOut(auth).catch(() => {});
+      throw new Error('Registo de perfil não encontrado no Cloud Firestore. Contacta o Administrador.');
+    }
+
+    const loadedUser = sanitizeUserForFirestore(normalizeFirestoreDoc<User>(userSnap.id, userSnap.data()));
+
+    try {
+      assertAccountApproved(loadedUser);
+    } catch (statusErr) {
+      await signOut(auth).catch(() => {});
+      throw statusErr;
+    }
+
+    Promise.all([publishLoginHints(loadedUser), publishReferralCodeMap(loadedUser)]).catch(() => {});
+    currentUserRecord = loadedUser;
     clearUserScopedListeners();
     activeScopedUid = fbUid;
-    userScopedUnsubscribes = attachAdminListeners(fbUid);
-    await syncAdminCollectionsFromFirestore().catch(() => {});
+    userScopedUnsubscribes =
+      loadedUser.role === 'admin' ? attachAdminListeners(fbUid) : attachClientListeners(fbUid);
     dispatchDbChange();
-    return adminUser;
+    return loadedUser;
+  } finally {
+    isLoginTransition = false;
   }
-
-  // Regular user: verify not deleted and inspect KYC status
-  const [deletedSnap, userSnap] = await Promise.all([
-    getDoc(doc(firestore, 'deleted_users', fbUid)).catch(() => null),
-    getDoc(doc(firestore, 'users', fbUid))
-  ]);
-
-  if (deletedSnap && deletedSnap.exists()) {
-    await signOut(auth).catch(() => {});
-    throw new Error('Esta conta foi encerrada pelo Administrador da plataforma.');
-  }
-
-  if (!userSnap.exists()) {
-    await signOut(auth).catch(() => {});
-    throw new Error('Registo de perfil não encontrado no Cloud Firestore. Contacta o Administrador.');
-  }
-
-  const loadedUser = sanitizeUserForFirestore(normalizeFirestoreDoc<User>(userSnap.id, userSnap.data()));
-
-  try {
-    assertAccountApproved(loadedUser);
-  } catch (statusErr) {
-    await signOut(auth).catch(() => {});
-    throw statusErr;
-  }
-
-  await Promise.all([publishLoginHints(loadedUser), publishReferralCodeMap(loadedUser)]);
-  currentUserRecord = loadedUser;
-  clearUserScopedListeners();
-  activeScopedUid = fbUid;
-  userScopedUnsubscribes =
-    loadedUser.role === 'admin' ? attachAdminListeners(fbUid) : attachClientListeners(fbUid);
-  dispatchDbChange();
-  return loadedUser;
 }
 
 // ==========================================

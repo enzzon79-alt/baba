@@ -48,7 +48,7 @@ export const firebaseConfig = {
   projectId: 'lucano-375bf',
   storageBucket: 'lucano-375bf.firebasestorage.app',
   messagingSenderId: '883446347560',
-  appId: '1:883446347560:web:419206bad1aefecee6021d'
+  appId: '1:883446347560:web:c15add72e20a1dcce6021d'
 };
 
 export const FIREBASE_WEB_API_KEY = firebaseConfig.apiKey;
